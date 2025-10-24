@@ -1,0 +1,1396 @@
+# ESP32 E-Ink Dashboard - Implementation Plan
+
+## Table of Contents
+1. [Project Overview](#project-overview)
+2. [Technical Requirements](#technical-requirements)
+3. [Implementation Phases](#implementation-phases)
+4. [Detailed Feature Implementation](#detailed-feature-implementation)
+5. [Testing Strategy](#testing-strategy)
+6. [Dependencies and Tooling](#dependencies-and-tooling)
+7. [Deployment and OTA](#deployment-and-ota)
+8. [Timeline and Milestones](#timeline-and-milestones)
+
+---
+
+## Project Overview
+
+### Goal
+Build a personal dashboard on a WeAct Studio 4.2" e-ink display powered by ESP32, showing calendar events, tasks, weather, and commute information with web-based configuration and OTA updates.
+
+### Core Requirements
+1. ✅ Works on ESP32 (vanilla, not S2/S3/C3)
+2. ✅ WeAct Studio 4.2" e-ink display (abstracted driver layer)
+3. ✅ OTA firmware updates
+4. ✅ Web-based configuration interface (HTML/CSS)
+5. ✅ Google Calendar integration
+6. ✅ Google Tasks integration
+7. ✅ Weather display (OpenWeatherMap)
+8. ✅ Commute time (Google Maps, if free tier available)
+9. ✅ User-configurable update schedule (default: 10 min)
+10. ✅ Deep sleep scheduling (default: 19:00-08:00)
+11. ✅ Token storage in NVS
+12. ✅ Settings storage in NVS
+
+### Technology Stack
+- **Language**: Rust (no_std)
+- **HAL**: esp-hal v1.0.0-rc.0
+- **Async Runtime**: Embassy
+- **Network**: esp-wifi + embassy-net + smoltcp
+- **Display**: weact-studio-epd + embedded-graphics
+- **Web Server**: picoserve
+- **HTTP Client**: reqwless
+- **JSON**: serde-json-core
+- **OTA**: esp-ota or esp-hal-ota
+- **Storage**: ESP-IDF NVS APIs
+
+---
+
+## Technical Requirements
+
+### Hardware
+- **MCU**: ESP32 (240MHz dual-core, 520KB RAM)
+- **Flash**: 4MB minimum (for OTA partitions)
+- **Display**: WeAct Studio 4.2" e-ink (400x300 pixels, SPI interface)
+- **Power**: USB or battery (with deep sleep support)
+
+### Network
+- **WiFi**: 2.4GHz 802.11 b/g/n
+- **Protocols**: HTTP/HTTPS, DNS, DHCP
+- **APIs**: Google Calendar, Google Tasks, OpenWeatherMap, (Google Maps optional)
+
+### Storage
+- **NVS Partitions**:
+  - Tokens (16KB recommended)
+  - Settings (16KB recommended)
+- **Flash Layout**: See partition table in `.claud`
+
+### Power Management
+- **Active Mode**: ~200mA during WiFi + display update
+- **Deep Sleep**: <10μA with RTC timer wake
+- **Target Battery Life**: 20+ days on 2000mAh battery
+
+---
+
+## Implementation Phases
+
+### Phase 0: Foundation Setup (Week 1)
+**Goal**: Establish project structure, dependencies, and basic hardware initialization
+
+#### Tasks
+1. **Project Structure**
+   - [ ] Create module directories (display/, network/, web/, storage/, services/, layout/, power/, ota/)
+   - [ ] Set up lib.rs with module declarations
+   - [ ] Create placeholder mod.rs files
+   - [ ] Update Cargo.toml with dependencies
+
+2. **Dependency Configuration**
+   - [ ] Add weact-studio-epd (features: async, graphics)
+   - [ ] Add embedded-graphics
+   - [ ] Add picoserve (features: embassy)
+   - [ ] Add reqwless
+   - [ ] Add serde, serde-json-core (no_std)
+   - [ ] Add heapless for fixed collections
+   - [ ] Add esp-ota or esp-hal-ota
+
+3. **Basic Hardware Init**
+   - [ ] Initialize SPI bus for display
+   - [ ] Test display initialization (show test pattern)
+   - [ ] Configure GPIO pins for display control
+   - [ ] Test WiFi connection with hardcoded credentials
+
+4. **Build System**
+   - [ ] Create partition table (partition.csv)
+   - [ ] Configure cargo build for partition table
+   - [ ] Test flashing with espflash
+   - [ ] Document build commands in README
+
+**Deliverables**:
+- ✅ Compiling project with all dependencies
+- ✅ Display shows test pattern
+- ✅ WiFi connects successfully
+- ✅ Serial logging works
+
+---
+
+### Phase 1: Display & Layout (Week 2-3)
+**Goal**: Implement display driver abstraction and basic layout rendering
+
+#### 1.1 Display Abstraction Layer
+**File**: `src/display/mod.rs`, `src/display/driver.rs`
+
+```rust
+// Display trait for future-proofing
+pub trait Display {
+    async fn init(&mut self) -> Result<(), DisplayError>;
+    async fn clear(&mut self) -> Result<(), DisplayError>;
+    async fn update(&mut self, buffer: &[u8]) -> Result<(), DisplayError>;
+    fn width(&self) -> u32;
+    fn height(&self) -> u32;
+}
+
+// WeAct EPD implementation
+pub struct WeActDisplay {
+    epd: WeActEpd<SpiDevice, OutputPin, OutputPin, OutputPin, Delay>,
+}
+```
+
+**Tasks**:
+- [ ] Implement Display trait
+- [ ] Wrap weact-studio-epd driver
+- [ ] Add async methods for init, clear, update
+- [ ] Test full screen clear and update
+- [ ] Test partial updates (if supported)
+
+**Tests**:
+- [ ] Unit test: Display trait mock
+- [ ] Integration test: Render to mock buffer
+
+#### 1.2 Rendering Utilities
+**File**: `src/display/renderer.rs`
+
+```rust
+pub struct Renderer<'a> {
+    framebuffer: &'a mut [u8],
+    width: u32,
+    height: u32,
+}
+
+impl<'a> Renderer<'a> {
+    pub fn draw_text(&mut self, text: &str, x: i32, y: i32, font: &Font);
+    pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32);
+    pub fn draw_rect(&mut self, x: i32, y: i32, width: u32, height: u32);
+    pub fn draw_image(&mut self, image: &[u8], x: i32, y: i32);
+}
+```
+
+**Tasks**:
+- [ ] Implement rendering helpers using embedded-graphics
+- [ ] Add font support (embedded fonts)
+- [ ] Create icon assets (weather icons, etc.)
+- [ ] Test text rendering at various sizes
+- [ ] Test shape drawing
+
+**Tests**:
+- [ ] Unit test: Text positioning
+- [ ] Unit test: Boundary clipping
+
+#### 1.3 Layout Engine
+**File**: `src/layout/mod.rs`, `src/layout/templates/default.rs`
+
+```rust
+pub trait LayoutTemplate {
+    fn render(&self, data: &DashboardData, renderer: &mut Renderer);
+}
+
+pub struct DefaultLayout;
+
+impl LayoutTemplate for DefaultLayout {
+    fn render(&self, data: &DashboardData, renderer: &mut Renderer) {
+        // Header: date, time, weather
+        // Left: calendar events
+        // Right: tasks
+        // Footer: commute, last update
+    }
+}
+```
+
+**Tasks**:
+- [ ] Define DashboardData structure
+- [ ] Implement DefaultLayout template
+- [ ] Calculate widget positions (header, columns, footer)
+- [ ] Test layout with mock data
+- [ ] Handle text truncation and wrapping
+
+**Tests**:
+- [ ] Unit test: Layout calculations
+- [ ] Visual test: Render with sample data
+
+**Deliverables**:
+- ✅ Display shows formatted dashboard with mock data
+- ✅ Layout is readable and aesthetically pleasing
+- ✅ All rendering functions tested
+
+---
+
+### Phase 2: Storage & Configuration (Week 4)
+**Goal**: Implement NVS-based storage for tokens and settings
+
+#### 2.1 NVS Wrapper
+**File**: `src/storage/nvs.rs`
+
+```rust
+pub struct NvsStorage {
+    namespace: String<16>,
+}
+
+impl NvsStorage {
+    pub fn new(namespace: &str) -> Result<Self, StorageError>;
+    pub fn read<T: Deserialize>(&self, key: &str) -> Result<T, StorageError>;
+    pub fn write<T: Serialize>(&self, key: &str, value: &T) -> Result<(), StorageError>;
+    pub fn delete(&self, key: &str) -> Result<(), StorageError>;
+    pub fn clear(&self) -> Result<(), StorageError>;
+}
+```
+
+**Tasks**:
+- [ ] Wrap ESP-IDF NVS APIs
+- [ ] Implement error handling
+- [ ] Add serialization/deserialization with serde
+- [ ] Test read/write with various data types
+- [ ] Test persistence across reboots
+
+**Tests**:
+- [ ] Unit test: Mock NVS operations
+- [ ] Integration test: Write and read back data
+
+#### 2.2 Configuration Structures
+**File**: `src/storage/config.rs`
+
+```rust
+#[derive(Serialize, Deserialize)]
+pub struct WiFiConfig {
+    pub ssid: String<32>,
+    pub password: String<64>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GoogleConfig {
+    pub client_id: String<256>,
+    pub client_secret: String<128>,
+    pub access_token: Option<String<512>>,
+    pub refresh_token: Option<String<512>>,
+    pub token_expiry: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WeatherConfig {
+    pub api_key: String<64>,
+    pub location: String<64>,
+    pub units: TempUnit,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ScheduleConfig {
+    pub update_interval_minutes: u16,
+    pub sleep_start_hour: u8,
+    pub sleep_start_minute: u8,
+    pub sleep_end_hour: u8,
+    pub sleep_end_minute: u8,
+    pub commute_check_hour: u8,
+    pub commute_check_minute: u8,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CommuteConfig {
+    pub enabled: bool,
+    pub origin: String<128>,
+    pub destination: String<128>,
+}
+```
+
+**Tasks**:
+- [ ] Define all config structures
+- [ ] Implement Default trait with sensible defaults
+- [ ] Add validation methods
+- [ ] Test serialization/deserialization
+- [ ] Create config migration strategy
+
+**Tests**:
+- [ ] Unit test: Config validation
+- [ ] Unit test: Serialize/deserialize round-trip
+
+#### 2.3 Configuration Manager
+**File**: `src/storage/mod.rs`
+
+```rust
+pub struct ConfigManager {
+    nvs: NvsStorage,
+}
+
+impl ConfigManager {
+    pub fn load_wifi(&self) -> Result<WiFiConfig, StorageError>;
+    pub fn save_wifi(&self, config: &WiFiConfig) -> Result<(), StorageError>;
+    pub fn load_google(&self) -> Result<GoogleConfig, StorageError>;
+    pub fn save_google(&self, config: &GoogleConfig) -> Result<(), StorageError>;
+    // ... similar for other configs
+    pub fn factory_reset(&self) -> Result<(), StorageError>;
+}
+```
+
+**Tasks**:
+- [ ] Implement config loading/saving methods
+- [ ] Add caching to reduce NVS reads
+- [ ] Implement factory reset
+- [ ] Test config persistence
+
+**Tests**:
+- [ ] Integration test: Load/save/reload configs
+
+**Deliverables**:
+- ✅ Configs persist across reboots
+- ✅ Factory reset works
+- ✅ All config types supported
+
+---
+
+### Phase 3: Network & Web Server (Week 5-6)
+**Goal**: Implement WiFi management and web configuration interface
+
+#### 3.1 WiFi Management
+**File**: `src/network/wifi.rs`
+
+```rust
+pub struct WiFiManager {
+    controller: WifiController<'static>,
+}
+
+impl WiFiManager {
+    pub async fn connect(&mut self, config: &WiFiConfig) -> Result<(), NetworkError>;
+    pub async fn disconnect(&mut self) -> Result<(), NetworkError>;
+    pub fn is_connected(&self) -> bool;
+    pub async fn scan_networks(&mut self) -> Result<Vec<AccessPoint>, NetworkError>;
+}
+```
+
+**Tasks**:
+- [ ] Implement WiFi connection with retry logic
+- [ ] Add automatic reconnection on disconnect
+- [ ] Implement network scanning
+- [ ] Test connection stability
+- [ ] Handle connection errors gracefully
+
+**Tests**:
+- [ ] Unit test: Mock WiFi controller
+- [ ] Manual test: Connect to WiFi network
+
+#### 3.2 HTTP Client Wrapper
+**File**: `src/network/http_client.rs`
+
+```rust
+pub struct HttpClient<'a> {
+    stack: &'a Stack<'static>,
+}
+
+impl<'a> HttpClient<'a> {
+    pub async fn get(&self, url: &str, headers: &[(&str, &str)])
+        -> Result<Response, NetworkError>;
+    pub async fn post(&self, url: &str, headers: &[(&str, &str)], body: &[u8])
+        -> Result<Response, NetworkError>;
+}
+
+pub struct Response {
+    pub status: u16,
+    pub body: Vec<u8, 4096>,
+}
+```
+
+**Tasks**:
+- [ ] Wrap reqwless HTTP client
+- [ ] Implement GET and POST methods
+- [ ] Add header support
+- [ ] Implement chunked response handling
+- [ ] Add timeout support
+- [ ] Test with mock HTTP server
+
+**Tests**:
+- [ ] Unit test: Request building
+- [ ] Integration test: Mock HTTP responses
+
+#### 3.3 Web Server
+**File**: `src/web/mod.rs`, `src/web/handlers.rs`
+
+**Routes**:
+- `GET /` - Main configuration page
+- `GET /status` - System status JSON
+- `POST /wifi` - Save WiFi credentials
+- `POST /google/oauth` - Initiate OAuth flow
+- `GET /google/callback` - OAuth callback
+- `POST /weather` - Save weather config
+- `POST /schedule` - Save schedule config
+- `POST /commute` - Save commute config
+- `POST /refresh` - Trigger manual update
+- `POST /ota` - Upload firmware (chunked)
+- `POST /reset` - Factory reset
+
+**Tasks**:
+- [ ] Set up picoserve with embassy
+- [ ] Implement static HTML/CSS serving
+- [ ] Create HTML forms for all configs
+- [ ] Implement all route handlers
+- [ ] Add CORS headers (if needed)
+- [ ] Test all endpoints
+
+**HTML Pages**:
+- [ ] index.html - Main dashboard
+- [ ] wifi.html - WiFi setup
+- [ ] google.html - Google OAuth
+- [ ] weather.html - Weather config
+- [ ] schedule.html - Update schedule
+- [ ] ota.html - Firmware update
+
+**Tests**:
+- [ ] Unit test: Route handlers with mock requests
+- [ ] Manual test: Access web interface from browser
+
+**Deliverables**:
+- ✅ Web interface accessible at http://[esp32-ip]/
+- ✅ All configuration forms functional
+- ✅ Configs saved to NVS via web interface
+- ✅ WiFi reconnects automatically
+
+---
+
+### Phase 4: OAuth2 & Google APIs (Week 7-8)
+**Goal**: Implement OAuth2 flow and Google Calendar/Tasks integration
+
+#### 4.1 OAuth2 Implementation
+**File**: `src/services/oauth.rs`
+
+```rust
+pub struct OAuth2Client {
+    client_id: String<256>,
+    client_secret: String<128>,
+    redirect_uri: String<128>,
+    http_client: HttpClient<'static>,
+}
+
+impl OAuth2Client {
+    pub fn authorization_url(&self, scopes: &[&str]) -> String<512>;
+
+    pub async fn exchange_code(&self, code: &str)
+        -> Result<TokenResponse, OAuth2Error>;
+
+    pub async fn refresh_token(&self, refresh_token: &str)
+        -> Result<TokenResponse, OAuth2Error>;
+}
+
+pub struct TokenResponse {
+    pub access_token: String<512>,
+    pub refresh_token: Option<String<512>>,
+    pub expires_in: u32,
+}
+```
+
+**Tasks**:
+- [ ] Implement OAuth2 authorization URL generation
+- [ ] Implement authorization code exchange
+- [ ] Implement token refresh
+- [ ] Add token expiry checking
+- [ ] Test with Google OAuth playground
+- [ ] Integrate with web server for callback handling
+
+**Tests**:
+- [ ] Unit test: URL generation
+- [ ] Integration test: Mock OAuth server
+- [ ] Manual test: Complete OAuth flow in browser
+
+#### 4.2 Google Calendar API
+**File**: `src/services/google_calendar.rs`
+
+```rust
+pub struct GoogleCalendar {
+    http_client: HttpClient<'static>,
+    access_token: String<512>,
+}
+
+impl GoogleCalendar {
+    pub async fn fetch_events(&self, days_ahead: u8)
+        -> Result<Vec<CalendarEvent>, ApiError>;
+}
+
+#[derive(Deserialize)]
+pub struct CalendarEvent {
+    pub summary: String<128>,
+    pub start: DateTime,
+    pub end: DateTime,
+    pub location: Option<String<128>>,
+}
+```
+
+**API Details**:
+- **Endpoint**: `https://www.googleapis.com/calendar/v3/calendars/primary/events`
+- **Parameters**:
+  - `timeMin`: Current time (RFC3339)
+  - `timeMax`: Current time + N days (RFC3339)
+  - `orderBy`: startTime
+  - `singleEvents`: true
+  - `maxResults`: 10
+
+**Tasks**:
+- [ ] Implement event fetching
+- [ ] Parse JSON response with serde-json-core
+- [ ] Handle pagination (if needed)
+- [ ] Add error handling (401, 403, 429, 500)
+- [ ] Implement automatic token refresh on 401
+- [ ] Test with real Google Calendar API
+
+**Tests**:
+- [ ] Unit test: JSON parsing with sample responses
+- [ ] Integration test: Mock API responses
+- [ ] Manual test: Fetch real calendar events
+
+#### 4.3 Google Tasks API
+**File**: `src/services/google_tasks.rs`
+
+```rust
+pub struct GoogleTasks {
+    http_client: HttpClient<'static>,
+    access_token: String<512>,
+}
+
+impl GoogleTasks {
+    pub async fn fetch_tasks(&self)
+        -> Result<Vec<Task>, ApiError>;
+}
+
+#[derive(Deserialize)]
+pub struct Task {
+    pub title: String<128>,
+    pub due: Option<DateTime>,
+    pub status: TaskStatus,
+}
+```
+
+**API Details**:
+- **Endpoint**: `https://www.googleapis.com/tasks/v1/lists/@default/tasks`
+- **Parameters**:
+  - `showCompleted`: false
+  - `showHidden`: false
+  - `maxResults`: 10
+
+**Tasks**:
+- [ ] Implement task fetching
+- [ ] Parse JSON response
+- [ ] Filter incomplete tasks
+- [ ] Handle errors and token refresh
+- [ ] Test with real Google Tasks API
+
+**Tests**:
+- [ ] Unit test: JSON parsing
+- [ ] Integration test: Mock API responses
+- [ ] Manual test: Fetch real tasks
+
+**Deliverables**:
+- ✅ OAuth2 flow completes successfully in browser
+- ✅ Access/refresh tokens stored in NVS
+- ✅ Calendar events fetched and displayed
+- ✅ Tasks fetched and displayed
+- ✅ Token auto-refresh works
+
+---
+
+### Phase 5: Weather & Commute APIs (Week 9)
+**Goal**: Integrate OpenWeatherMap and optionally Google Maps APIs
+
+#### 5.1 OpenWeatherMap API
+**File**: `src/services/weather.rs`
+
+```rust
+pub struct WeatherService {
+    http_client: HttpClient<'static>,
+    api_key: String<64>,
+}
+
+impl WeatherService {
+    pub async fn fetch_current_weather(&self, location: &str)
+        -> Result<Weather, ApiError>;
+}
+
+#[derive(Deserialize)]
+pub struct Weather {
+    pub temperature: f32,
+    pub feels_like: f32,
+    pub condition: String<64>,
+    pub icon: String<8>,
+    pub humidity: u8,
+    pub wind_speed: f32,
+}
+```
+
+**API Details**:
+- **Endpoint**: `https://api.openweathermap.org/data/2.5/weather`
+- **Parameters**:
+  - `q`: City name or lat,lon
+  - `appid`: API key
+  - `units`: metric or imperial
+
+**Tasks**:
+- [ ] Implement weather fetching
+- [ ] Parse JSON response
+- [ ] Convert icon codes to embedded icons
+- [ ] Handle errors (401, 404, 429)
+- [ ] Test with real API
+
+**Tests**:
+- [ ] Unit test: JSON parsing
+- [ ] Integration test: Mock API responses
+- [ ] Manual test: Fetch real weather
+
+#### 5.2 Google Maps API (Optional)
+**File**: `src/services/commute.rs`
+
+```rust
+pub struct CommuteService {
+    http_client: HttpClient<'static>,
+    api_key: String<64>,
+}
+
+impl CommuteService {
+    pub async fn fetch_commute_time(&self, origin: &str, destination: &str)
+        -> Result<CommuteInfo, ApiError>;
+}
+
+#[derive(Deserialize)]
+pub struct CommuteInfo {
+    pub duration_minutes: u32,
+    pub duration_in_traffic_minutes: u32,
+    pub distance_km: f32,
+}
+```
+
+**API Details**:
+- **Endpoint**: `https://maps.googleapis.com/maps/api/distancematrix/json`
+- **Parameters**:
+  - `origins`: Origin address/coordinates
+  - `destinations`: Destination address/coordinates
+  - `departure_time`: now
+  - `key`: API key
+
+**Tasks**:
+- [ ] Research Google Maps API free tier limits
+- [ ] If free tier insufficient, skip this feature
+- [ ] If available, implement commute fetching
+- [ ] Parse JSON response
+- [ ] Handle errors
+- [ ] Test with real API
+
+**Tests**:
+- [ ] Unit test: JSON parsing (if implemented)
+- [ ] Manual test: Fetch real commute time (if implemented)
+
+**Deliverables**:
+- ✅ Weather displays current conditions and temperature
+- ✅ Weather icons render correctly
+- ✅ Commute time displays (or feature skipped with documentation)
+
+---
+
+### Phase 6: Update Scheduling & Power Management (Week 10)
+**Goal**: Implement update scheduler and deep sleep management
+
+#### 6.1 Scheduler
+**File**: `src/power/scheduler.rs`
+
+```rust
+pub struct UpdateScheduler {
+    config: ScheduleConfig,
+}
+
+impl UpdateScheduler {
+    pub fn should_update(&self, current_time: DateTime) -> bool;
+    pub fn time_until_next_update(&self, current_time: DateTime) -> Duration;
+    pub fn is_sleep_time(&self, current_time: DateTime) -> bool;
+    pub fn time_until_wake(&self, current_time: DateTime) -> Duration;
+}
+```
+
+**Tasks**:
+- [ ] Implement time-based update scheduling
+- [ ] Calculate next update time
+- [ ] Determine if current time is in sleep window
+- [ ] Calculate wake time from deep sleep
+- [ ] Test schedule calculations
+
+**Tests**:
+- [ ] Unit test: Update scheduling logic
+- [ ] Unit test: Sleep window detection
+- [ ] Unit test: Edge cases (midnight rollover, etc.)
+
+#### 6.2 Power Management
+**File**: `src/power/mod.rs`
+
+```rust
+pub struct PowerManager {
+    rtc: Rtc<'static>,
+}
+
+impl PowerManager {
+    pub async fn enter_deep_sleep(&mut self, duration: Duration);
+    pub fn get_wakeup_cause(&self) -> WakeupCause;
+}
+
+pub enum WakeupCause {
+    Timer,
+    Button,
+    FirstBoot,
+}
+```
+
+**Tasks**:
+- [ ] Implement deep sleep entry with RTC timer
+- [ ] Configure GPIO wakeup (optional button)
+- [ ] Detect wakeup cause
+- [ ] Test deep sleep and wake
+- [ ] Measure power consumption
+
+**Tests**:
+- [ ] Manual test: Enter deep sleep, verify wake after timeout
+- [ ] Manual test: Measure current draw in deep sleep
+
+#### 6.3 Main Update Loop
+**File**: `src/bin/main.rs` (update main function)
+
+```rust
+async fn main(spawner: Spawner) {
+    // Initialize hardware
+    // Load configs
+    // Check wakeup cause
+
+    loop {
+        let current_time = get_current_time();
+
+        if scheduler.should_update(current_time) {
+            // Fetch all data in parallel
+            let (calendar, tasks, weather, commute) = join!(
+                google_calendar.fetch_events(7),
+                google_tasks.fetch_tasks(),
+                weather_service.fetch_current_weather(&location),
+                commute_service.fetch_commute_time(&origin, &destination)
+            );
+
+            // Render dashboard
+            let data = DashboardData { calendar, tasks, weather, commute };
+            layout.render(&data, &mut renderer);
+            display.update(renderer.framebuffer()).await;
+        }
+
+        if scheduler.is_sleep_time(current_time) {
+            let sleep_duration = scheduler.time_until_wake(current_time);
+            power_manager.enter_deep_sleep(sleep_duration).await;
+        } else {
+            let update_duration = scheduler.time_until_next_update(current_time);
+            Timer::after(update_duration).await;
+        }
+    }
+}
+```
+
+**Tasks**:
+- [ ] Implement main update loop
+- [ ] Add parallel data fetching with embassy join!
+- [ ] Add error handling for each API call
+- [ ] Implement fallback to cached data on error
+- [ ] Test full update cycle
+- [ ] Test deep sleep cycle
+
+**Tests**:
+- [ ] Integration test: Mock full update cycle
+- [ ] Manual test: Run for 24 hours, verify updates and sleep
+
+**Deliverables**:
+- ✅ Dashboard updates at configured intervals
+- ✅ Deep sleep activates during configured hours
+- ✅ Device wakes and updates on schedule
+- ✅ Power consumption meets target (<10μA in sleep)
+
+---
+
+### Phase 7: OTA Updates (Week 11)
+**Goal**: Implement OTA firmware update mechanism
+
+#### 7.1 Partition Configuration
+**File**: `partitions.csv`
+
+```csv
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  16K,
+otadata,  data, ota,     0xd000,  8K,
+phy_init, data, phy,     0xf000,  4K,
+app0,     app,  ota_0,   0x10000, 1984K,
+app1,     app,  ota_1,   0x200000,1984K,
+```
+
+**Tasks**:
+- [ ] Create partition table
+- [ ] Configure build system to use partition table
+- [ ] Flash initial firmware to app0
+- [ ] Verify partition layout with espflash
+
+#### 7.2 OTA Handler
+**File**: `src/ota/mod.rs`
+
+```rust
+pub struct OtaUpdater {
+    ota: EspOta,
+}
+
+impl OtaUpdater {
+    pub async fn start_update(&mut self) -> Result<OtaUpdate, OtaError>;
+    pub async fn write_chunk(&mut self, update: &mut OtaUpdate, chunk: &[u8])
+        -> Result<(), OtaError>;
+    pub async fn finalize_update(&mut self, update: OtaUpdate)
+        -> Result<(), OtaError>;
+    pub async fn rollback(&mut self) -> Result<(), OtaError>;
+}
+```
+
+**Tasks**:
+- [ ] Integrate esp-ota crate
+- [ ] Implement chunked firmware upload
+- [ ] Add firmware validation (checksums)
+- [ ] Implement rollback on boot failure
+- [ ] Test OTA update flow
+
+**Tests**:
+- [ ] Manual test: Upload firmware via web interface
+- [ ] Manual test: Verify device reboots and runs new firmware
+- [ ] Manual test: Test rollback on corrupted firmware
+
+#### 7.3 Web Interface for OTA
+**File**: `src/web/handlers.rs` (add OTA handler)
+
+```rust
+async fn handle_ota_upload(
+    mut stream: picoserve::io::ChunkedRequest,
+    ota_updater: &mut OtaUpdater,
+) -> Result<Response, HandlerError> {
+    let mut update = ota_updater.start_update().await?;
+
+    while let Some(chunk) = stream.next_chunk().await? {
+        ota_updater.write_chunk(&mut update, &chunk).await?;
+    }
+
+    ota_updater.finalize_update(update).await?;
+
+    Ok(Response::redirect("/rebooting"))
+}
+```
+
+**HTML**: `ota.html`
+```html
+<form id="ota-form" enctype="multipart/form-data">
+    <input type="file" name="firmware" accept=".bin" required>
+    <button type="submit">Upload Firmware</button>
+    <progress id="upload-progress" value="0" max="100"></progress>
+</form>
+```
+
+**Tasks**:
+- [ ] Create OTA upload form
+- [ ] Implement chunked upload handler
+- [ ] Add progress reporting
+- [ ] Add reboot after successful upload
+- [ ] Test upload with large firmware files
+
+**Tests**:
+- [ ] Manual test: Complete OTA update cycle
+
+#### 7.4 Build Tooling
+**File**: `build.sh` (script to create OTA-ready firmware)
+
+```bash
+#!/bin/bash
+cargo build --release
+espflash save-image \
+    --chip esp32 \
+    --merge \
+    --partition-table partitions.csv \
+    target/xtensa-esp32-none-elf/release/esp_ink_dashboard \
+    firmware.bin
+echo "OTA firmware created: firmware.bin"
+```
+
+**Tasks**:
+- [ ] Create build script for OTA firmware
+- [ ] Document OTA update process
+- [ ] Test firmware generation
+
+**Deliverables**:
+- ✅ OTA updates work via web interface
+- ✅ Firmware validates and boots correctly
+- ✅ Rollback works on corrupted firmware
+- ✅ Build process documented
+
+---
+
+### Phase 8: Testing & Documentation (Week 12)
+**Goal**: Comprehensive testing and user documentation
+
+#### 8.1 Unit Tests
+
+**Display Module**:
+- [ ] Test display trait implementation
+- [ ] Test renderer text positioning
+- [ ] Test renderer boundary clipping
+
+**Storage Module**:
+- [ ] Test NVS read/write with mock
+- [ ] Test config serialization/deserialization
+- [ ] Test config validation
+
+**Network Module**:
+- [ ] Test HTTP request building
+- [ ] Test OAuth URL generation
+
+**Services Module**:
+- [ ] Test Calendar JSON parsing
+- [ ] Test Tasks JSON parsing
+- [ ] Test Weather JSON parsing
+- [ ] Test Commute JSON parsing (if implemented)
+
+**Power Module**:
+- [ ] Test update scheduling logic
+- [ ] Test sleep window detection
+- [ ] Test time calculations (edge cases)
+
+**Layout Module**:
+- [ ] Test layout calculations
+- [ ] Test text truncation
+
+#### 8.2 Integration Tests
+
+**End-to-End Flows**:
+- [ ] Test full OAuth flow (with mocks)
+- [ ] Test complete data fetch cycle (with mocks)
+- [ ] Test display update pipeline
+- [ ] Test error recovery (network failures, API errors)
+
+#### 8.3 Manual Testing
+
+**Functional Testing**:
+- [ ] Complete WiFi setup via web interface
+- [ ] Complete OAuth authorization flow
+- [ ] Configure weather API
+- [ ] Configure schedule settings
+- [ ] Trigger manual refresh
+- [ ] Verify calendar events display correctly
+- [ ] Verify tasks display correctly
+- [ ] Verify weather displays correctly
+- [ ] Verify commute displays (if enabled)
+- [ ] Test deep sleep entry and wake
+- [ ] Test automatic updates
+- [ ] Complete OTA update
+- [ ] Test factory reset
+
+**Stability Testing**:
+- [ ] Run for 24 hours, monitor for crashes
+- [ ] Test network reconnection after WiFi loss
+- [ ] Test API rate limiting handling
+- [ ] Test token refresh
+- [ ] Measure power consumption in deep sleep
+- [ ] Measure battery life
+
+**Error Scenarios**:
+- [ ] Test behavior with invalid WiFi credentials
+- [ ] Test behavior with expired OAuth tokens
+- [ ] Test behavior with invalid API keys
+- [ ] Test behavior with API service down
+- [ ] Test behavior with corrupted NVS
+- [ ] Test behavior with corrupted OTA firmware
+
+#### 8.4 Documentation
+
+**User Documentation** (`README.md`):
+- [ ] Feature overview
+- [ ] Hardware requirements
+- [ ] Wiring diagram for display
+- [ ] Initial setup instructions
+- [ ] Web interface guide
+- [ ] OAuth setup guide (obtaining client ID/secret)
+- [ ] API key setup guides (OpenWeather, Google)
+- [ ] OTA update instructions
+- [ ] Troubleshooting guide
+- [ ] FAQ
+
+**Developer Documentation** (`DEVELOPER.md`):
+- [ ] Build instructions
+- [ ] Flashing instructions
+- [ ] Creating OTA firmware
+- [ ] Module architecture
+- [ ] Adding new API services
+- [ ] Adding new layout templates
+- [ ] Testing guidelines
+- [ ] Contributing guidelines
+
+**API Documentation**:
+- [ ] Document all public APIs with rustdoc
+- [ ] Generate API documentation with `cargo doc`
+
+**Deliverables**:
+- ✅ All tests passing
+- ✅ 24-hour stability test passed
+- ✅ Complete user and developer documentation
+- ✅ README with setup instructions
+
+---
+
+## Dependencies and Tooling
+
+### Cargo.toml Additions
+
+```toml
+[dependencies]
+# Existing dependencies...
+
+# Display
+weact-studio-epd = { version = "0.1", features = ["async", "graphics"] }
+embedded-graphics = "0.8"
+
+# Web server
+picoserve = { version = "0.15", features = ["embassy"] }
+
+# HTTP client
+reqwless = { version = "0.12", features = ["embedded-tls"] }
+
+# JSON
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+serde-json-core = "0.5"
+
+# Collections
+heapless = "0.8"
+
+# OTA
+esp-ota = "0.1"
+# OR
+esp-hal-ota = "0.1"
+
+# Time
+chrono = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+# Testing
+mockall = "0.12"
+```
+
+### Development Tools
+
+**Required**:
+- `rustup` with xtensa target: `rustup target add xtensa-esp32-none-elf`
+- `espflash`: `cargo install espflash`
+- `espmonitor`: `cargo install espmonitor`
+
+**Optional**:
+- `cargo-expand`: For debugging macros
+- `cargo-bloat`: For analyzing binary size
+- `cargo-binutils`: For inspecting ELF files
+
+### Build Configuration
+
+**.cargo/config.toml**:
+```toml
+[build]
+target = "xtensa-esp32-none-elf"
+
+[target.xtensa-esp32-none-elf]
+runner = "espflash flash --monitor"
+
+[env]
+ESP_LOG_LEVEL = "info"
+```
+
+---
+
+## Deployment and OTA
+
+### Initial Deployment
+
+1. **Build Firmware**:
+   ```bash
+   cargo build --release
+   ```
+
+2. **Flash with Bootloader and Partitions**:
+   ```bash
+   espflash flash \
+       --partition-table partitions.csv \
+       target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+   ```
+
+3. **Monitor Serial Output**:
+   ```bash
+   espmonitor /dev/ttyUSB0
+   ```
+
+### OTA Updates
+
+1. **Build OTA Firmware**:
+   ```bash
+   ./build.sh
+   ```
+
+2. **Upload via Web Interface**:
+   - Navigate to `http://[esp32-ip]/ota`
+   - Select `firmware.bin`
+   - Click "Upload Firmware"
+   - Wait for upload to complete
+   - Device will reboot automatically
+
+3. **Verify New Firmware**:
+   - Check serial output for boot messages
+   - Verify version number on web interface
+   - Test functionality
+
+### Rollback Procedure
+
+If new firmware fails to boot:
+1. Device will automatically roll back to previous firmware after 3 failed boot attempts
+2. Check serial output for rollback messages
+3. Previous firmware will load from alternate partition
+
+---
+
+## Timeline and Milestones
+
+### Week 1: Foundation
+- ✅ Project structure setup
+- ✅ Dependencies configured
+- ✅ Basic hardware initialization
+- ✅ Display shows test pattern
+- ✅ WiFi connects
+
+### Week 2-3: Display
+- ✅ Display abstraction layer
+- ✅ Rendering utilities
+- ✅ Layout engine
+- ✅ Dashboard renders with mock data
+
+### Week 4: Storage
+- ✅ NVS wrapper
+- ✅ Configuration structures
+- ✅ Config persistence
+
+### Week 5-6: Web Server
+- ✅ WiFi management
+- ✅ HTTP client wrapper
+- ✅ Web server with all routes
+- ✅ Web interface accessible
+
+### Week 7-8: APIs
+- ✅ OAuth2 implementation
+- ✅ Google Calendar integration
+- ✅ Google Tasks integration
+- ✅ Real data displays on dashboard
+
+### Week 9: Weather & Commute
+- ✅ OpenWeather integration
+- ✅ Weather displays
+- ✅ Commute integration (if available)
+
+### Week 10: Power Management
+- ✅ Update scheduler
+- ✅ Deep sleep implementation
+- ✅ Full update cycle working
+
+### Week 11: OTA
+- ✅ Partition configuration
+- ✅ OTA handler
+- ✅ Web upload interface
+- ✅ OTA updates functional
+
+### Week 12: Testing & Docs
+- ✅ All tests passing
+- ✅ Stability testing complete
+- ✅ Documentation complete
+- ✅ **Project complete!**
+
+---
+
+## Success Criteria
+
+### Functional Requirements
+- [ ] Dashboard displays calendar events, tasks, weather
+- [ ] Web interface allows full configuration
+- [ ] OAuth flow completes successfully
+- [ ] OTA updates work reliably
+- [ ] Deep sleep reduces power consumption
+- [ ] Updates occur on schedule
+- [ ] All configs persist across reboots
+
+### Performance Requirements
+- [ ] Display updates in <10 seconds
+- [ ] Deep sleep current draw <10μA
+- [ ] Battery life >20 days (2000mAh)
+- [ ] WiFi reconnects in <5 seconds
+- [ ] Web interface responds in <1 second
+
+### Quality Requirements
+- [ ] No crashes in 24-hour test
+- [ ] Graceful error handling
+- [ ] Clear user documentation
+- [ ] Unit test coverage >70%
+- [ ] Code follows Rust best practices
+
+---
+
+## Future Enhancements
+
+### Phase 9+ (Post-MVP)
+1. **Multiple Layout Templates**: 3-5 predefined layouts to choose from
+2. **Widget Customization**: Show/hide individual widgets, reorder
+3. **Multiple Calendars**: Support for multiple Google calendars
+4. **Task Lists**: Support for multiple Google task lists
+5. **Additional Data Sources**:
+   - Cryptocurrency prices
+   - Stock ticker
+   - News headlines
+   - RSS feeds
+6. **Enhanced Display**:
+   - Historical weather graphs
+   - Calendar week view
+   - Icons for event types
+7. **Input Methods**:
+   - Physical buttons for navigation
+   - Touch input (if display supports)
+8. **Notifications**:
+   - LED indicators
+   - Buzzer for reminders
+9. **Battery Management**:
+   - Battery voltage monitoring
+   - Low battery warnings
+   - Solar charging support
+10. **Security Enhancements**:
+    - Token encryption in NVS
+    - HTTPS for web interface
+    - OTA signature verification
+
+---
+
+## Appendix: API References
+
+### Google Calendar API
+- **Docs**: https://developers.google.com/calendar/api/v3/reference
+- **Events List**: `GET /calendars/{calendarId}/events`
+- **Auth Scopes**: `https://www.googleapis.com/auth/calendar.readonly`
+
+### Google Tasks API
+- **Docs**: https://developers.google.com/tasks/reference/rest
+- **Tasks List**: `GET /lists/{tasklist}/tasks`
+- **Auth Scopes**: `https://www.googleapis.com/auth/tasks.readonly`
+
+### OpenWeatherMap API
+- **Docs**: https://openweathermap.org/api
+- **Current Weather**: `GET /data/2.5/weather`
+- **Free Tier**: 60 calls/minute, 1,000,000 calls/month
+
+### Google Maps Distance Matrix API
+- **Docs**: https://developers.google.com/maps/documentation/distance-matrix
+- **Distance Matrix**: `GET /maps/api/distancematrix/json`
+- **Free Tier**: Verify current limits (may require billing)
+
+---
+
+## Appendix: Troubleshooting
+
+### Display Not Working
+1. Check SPI connections (MOSI, CLK, CS, DC, RST, BUSY)
+2. Verify 3.3V power supply
+3. Check serial logs for initialization errors
+4. Try increasing SPI clock delay
+
+### WiFi Connection Fails
+1. Verify 2.4GHz network (5GHz not supported)
+2. Check SSID and password in NVS
+3. Ensure WPA2 security (some ESP32 don't support WPA3)
+4. Monitor serial output for error codes
+
+### OAuth Fails
+1. Verify redirect URI matches ESP32 IP
+2. Check client ID and secret
+3. Ensure correct scopes requested
+4. Check token expiry and refresh logic
+
+### API Calls Fail
+1. Verify internet connectivity
+2. Check API keys in NVS
+3. Monitor for rate limiting (HTTP 429)
+4. Check token validity (refresh if needed)
+
+### OTA Update Fails
+1. Verify partition table is correct
+2. Check firmware file is valid (espflash save-image)
+3. Ensure sufficient flash space
+4. Monitor serial output during upload
+
+### High Power Consumption
+1. Verify deep sleep is actually entered
+2. Check for WiFi not disconnecting before sleep
+3. Measure current with multimeter
+4. Check for peripheral power drain
+
+---
+
+## Appendix: Useful Commands
+
+### Build and Flash
+```bash
+# Build release firmware
+cargo build --release
+
+# Flash with partitions
+espflash flash --partition-table partitions.csv target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+
+# Monitor serial output
+espmonitor /dev/ttyUSB0
+
+# Flash and monitor
+cargo run --release
+```
+
+### OTA Firmware Creation
+```bash
+# Create OTA firmware image
+espflash save-image \
+    --chip esp32 \
+    --merge \
+    --partition-table partitions.csv \
+    target/xtensa-esp32-none-elf/release/esp_ink_dashboard \
+    firmware.bin
+```
+
+### Testing
+```bash
+# Run all tests
+cargo test
+
+# Run specific test
+cargo test test_name
+
+# Generate test coverage
+cargo tarpaulin --out Html
+```
+
+### Code Quality
+```bash
+# Format code
+cargo fmt
+
+# Lint code
+cargo clippy
+
+# Check for errors without building
+cargo check
+
+# Analyze binary size
+cargo bloat --release
+```
+
+### Documentation
+```bash
+# Generate and open docs
+cargo doc --open
+
+# Check for broken links
+cargo deadlinks
+```
+
+---
+
+## Contact and Support
+
+For questions or issues:
+- Check troubleshooting section
+- Review logs in serial output
+- Search GitHub issues
+- Create new issue with logs and steps to reproduce
+
+**Happy coding!** 🚀
