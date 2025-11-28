@@ -226,14 +226,57 @@ struct ScheduleConfig {
 
 ## Development Workflow
 
-### Building
+### Testing
+The project uses conditional compilation to support both embedded builds and host-based unit tests.
+
 ```bash
-cargo build --release
+# Run unit tests on host (no embedded hardware required)
+cargo test --lib --no-default-features
+
+# Or use the shorthand alias
+cargo t
+```
+
+**Note:** You must use the explicit `cargo test --lib --no-default-features` or the alias `cargo t`. 
+Running just `cargo test` will not work because Cargo doesn't allow overriding built-in commands with aliases.
+
+**How it works:**
+- The `embedded` feature flag controls ESP32-specific dependencies
+- When testing, embedded dependencies are disabled (via `--no-default-features`)
+- The build.rs script conditionally adds linker scripts only for embedded builds
+- lib.rs uses `#![cfg_attr(not(test), no_std)]` to enable std during tests
+- Tests are located in `#[cfg(test)]` modules within the source files
+
+**Current test coverage:**
+- Text truncation logic (renderer.rs) - 5 tests
+- DateTime formatting (layout/mod.rs) - 6 tests
+- All tests run on host without requiring ESP32 hardware
+
+### Building for ESP32
+
+The project requires explicit target specification since `.cargo/config.toml` doesn't set a default target (to enable testing).
+
+```bash
+# Build for ESP32 (development)
+cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+
+# Build for ESP32 (release)
+cargo build --release --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+
+# Or use the convenience script
+./build.sh           # development build
+./build.sh --release # release build
 ```
 
 ### Flashing
 ```bash
-espflash flash target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+# Manual flash
+espflash flash --monitor --chip esp32 --log-format defmt \
+  --partition-table partitions.csv \
+  target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+
+# Or use the convenience script (builds and flashes)
+./flash.sh
 ```
 
 ### Creating OTA Image

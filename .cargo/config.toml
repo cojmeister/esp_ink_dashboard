@@ -1,15 +1,18 @@
 [target.xtensa-esp32-none-elf]
 runner = "espflash flash --monitor --chip esp32 --log-format defmt --partition-table partitions.csv"
-
-[env]
-DEFMT_LOG="info"
-
-[build]
 rustflags = [
   "-C", "link-arg=-nostartfiles",
 ]
 
-target = "xtensa-esp32-none-elf"
+[env]
+DEFMT_LOG="info"
 
-[unstable]
-build-std = ["alloc", "core"]
+[alias]
+# Note: Cannot override built-in 'test' command with alias
+# Use 't' as shorthand for testing, or use explicit command:
+# cargo test --lib --no-default-features
+t = "test --lib --no-default-features"
+
+# Note: target and build-std are intentionally NOT set here
+# This allows cargo test to run on the host system
+# For embedded builds, use: cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core

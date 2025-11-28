@@ -1,3 +1,5 @@
 // Display module - E-ink display driver abstraction and rendering
 
-pub(crate) mod driver;
+#[cfg(feature = "embedded")]
+pub mod driver;
+pub mod renderer;

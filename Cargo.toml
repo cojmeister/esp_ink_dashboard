@@ -7,11 +7,12 @@ version      = "0.1.0"
 [[bin]]
 name = "esp_ink_dashboard"
 path = "./src/bin/main.rs"
+test = false
 
 [dependencies]
-defmt                  = "1.0.1"
-esp-bootloader-esp-idf = { version = "0.2.0", features = ["esp32"] }
-esp-hal                = { version = "=1.0.0-rc.0", features = ["defmt", "esp32", "unstable"] }
+defmt                  = { version = "1.0.1", optional = true }
+esp-bootloader-esp-idf = { version = "0.2.0", features = ["esp32"], optional = true }
+esp-hal                = { version = "=1.0.0-rc.0", features = ["defmt", "esp32", "unstable"], optional = true }
 
 embassy-net = { version = "0.7.0", features = [
   "defmt",
@@ -19,25 +20,25 @@ embassy-net = { version = "0.7.0", features = [
   "medium-ethernet",
   "tcp",
   "udp",
-] }
-embedded-io = { version = "0.6.1", features = ["defmt-03"] }
-embedded-io-async = { version = "0.6.1", features = ["defmt-03"] }
-esp-alloc = { version = "0.8.0", features = ["defmt"] }
+], optional = true }
+embedded-io = { version = "0.6.1", features = ["defmt-03"], optional = true }
+embedded-io-async = { version = "0.6.1", features = ["defmt-03"], optional = true }
+esp-alloc = { version = "0.8.0", features = ["defmt"], optional = true }
 esp-backtrace = { version = "0.17.0", features = [
   "defmt",
   "esp32",
   "exception-handler",
   "panic-handler",
-] }
-esp-println = { version = "0.15.0", features = ["defmt-espflash", "esp32"] }
+], optional = true }
+esp-println = { version = "0.15.0", features = ["defmt-espflash", "esp32"], optional = true }
 # for more networking protocol support see https://crates.io/crates/edge-net
 critical-section = "1.2.0"
 embassy-executor = { version = "0.7.0", features = [
   "defmt",
   "task-arena-size-20480",
-] }
-embassy-time = { version = "0.4.0", features = ["defmt"] }
-esp-hal-embassy = { version = "0.9.0", features = ["defmt", "esp32"] }
+], optional = true }
+embassy-time = { version = "0.4.0", features = ["defmt"], optional = true }
+esp-hal-embassy = { version = "0.9.0", features = ["defmt", "esp32"], optional = true }
 esp-wifi = { version = "0.15.0", features = [
   "builtin-scheduler",
   "defmt",
@@ -45,7 +46,7 @@ esp-wifi = { version = "0.15.0", features = [
   "esp32",
   "smoltcp",
   "wifi",
-] }
+], optional = true }
 smoltcp = { version = "0.12.0", default-features = false, features = [
   "defmt",
   "medium-ethernet",
@@ -58,18 +59,49 @@ smoltcp = { version = "0.12.0", default-features = false, features = [
   "socket-raw",
   "socket-tcp",
   "socket-udp",
-] }
-static_cell = "2.1.1"
+], optional = true }
+static_cell = { version = "2.1.1", optional = true }
 
 # Display
-weact-studio-epd = { git = "https://github.com/thedevleon/weact-studio-epd", branch = "feat/4.2_support" }
+weact-studio-epd = { git = "https://github.com/thedevleon/weact-studio-epd", branch = "feat/4.2_support", features = ["graphics", "blocking"], optional = true }
+display-interface = { version = "0.5", optional = true }
+display-interface-spi = { version = "0.5", optional = true }
 embedded-graphics = { version = "0.8", default-features = false }
-embedded-hal = "1.0"
-embedded-hal-bus = "0.2"
-embedded-hal-async = "1.0"
+embedded-hal = { version = "1.0", optional = true }
+embedded-hal-bus = { version = "0.2", optional = true }
+embedded-hal-async = { version = "1.0", optional = true }
 
 # Collections and utilities
 heapless = "0.8"
+
+[dev-dependencies]
+defmt-test = "0.4"
+
+[features]
+default = ["embedded"]
+embedded = [
+  "defmt",
+  "esp-bootloader-esp-idf",
+  "esp-hal",
+  "embassy-net",
+  "embedded-io",
+  "embedded-io-async",
+  "esp-alloc",
+  "esp-backtrace",
+  "esp-println",
+  "embassy-executor",
+  "embassy-time",
+  "esp-hal-embassy",
+  "esp-wifi",
+  "smoltcp",
+  "static_cell",
+  "weact-studio-epd",
+  "display-interface",
+  "display-interface-spi",
+  "embedded-hal",
+  "embedded-hal-bus",
+  "embedded-hal-async",
+]
 
 
 [profile.dev]

@@ -1,10 +1,15 @@
 fn main() {
-    linker_be_nice();
-    println!("cargo:rustc-link-arg=-Tdefmt.x");
-    // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
-    println!("cargo:rustc-link-arg=-Tlinkall.x");
+    // Only add embedded linker scripts when building for embedded targets
+    #[cfg(feature = "embedded")]
+    {
+        linker_be_nice();
+        println!("cargo:rustc-link-arg=-Tdefmt.x");
+        // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
+        println!("cargo:rustc-link-arg=-Tlinkall.x");
+    }
 }
 
+#[cfg(feature = "embedded")]
 fn linker_be_nice() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 {

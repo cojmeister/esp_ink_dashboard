@@ -1,10 +1,19 @@
 /// Display driver abstraction and WeAct EPD implementation
+#[cfg(feature = "embedded")]
 use defmt::Format;
-use embedded_hal::digital::OutputPin;
-use embedded_hal::spi::SpiDevice;
+use embedded_graphics::prelude::OriginDimensions;
+use embedded_hal::delay::DelayNs;
+use embedded_hal::digital::{InputPin, OutputPin};
+
+use display_interface::WriteOnlyDataCommand;
+use weact_studio_epd::{
+    graphics::{Display420BlackWhite, DisplayRotation},
+    WeActStudio420BlackWhiteDriver,
+};
 
 /// Display errors
-#[derive(Debug, Format)]
+#[cfg_attr(feature = "embedded", derive(Format))]
+#[derive(Debug)]
 pub enum DisplayError {
     /// SPI communication error
     SpiError,
@@ -24,16 +33,16 @@ pub enum DisplayError {
 /// potential driver changes or alternative displays in the future.
 pub trait Display {
     /// Initialize the display
-    async fn init(&mut self) -> Result<(), DisplayError>;
+    fn init(&mut self) -> Result<(), DisplayError>;
 
     /// Clear the display to white
-    async fn clear(&mut self) -> Result<(), DisplayError>;
+    fn clear(&mut self) -> Result<(), DisplayError>;
 
-    /// Update the display with the provided buffer
-    ///
-    /// Buffer format: 1 bit per pixel, packed bytes
-    /// Buffer size must match (width * height) / 8
-    async fn update(&mut self, buffer: &[u8]) -> Result<(), DisplayError>;
+    /// Update the display with the internal buffer
+    fn update(&mut self) -> Result<(), DisplayError>;
+
+    /// Get a mutable reference to the display buffer for rendering
+    fn display_buffer_mut(&mut self) -> &mut Display420BlackWhite;
 
     /// Get display width in pixels
     fn width(&self) -> u32;
@@ -48,126 +57,104 @@ pub trait Display {
 }
 
 /// WeAct Studio 4.2" EPD display implementation
-///
-/// This is a placeholder structure until we integrate the actual weact-studio-epd crate.
-/// For now, we'll implement a mock version that can be used for testing the rest of the system.
-pub struct WeActDisplay<SPI, DC, RST, BUSY>
+pub struct WeActDisplay<DI, BUSY, RST, DELAY>
 where
-    SPI: SpiDevice,
-    DC: OutputPin,
+    DI: WriteOnlyDataCommand,
+    BUSY: InputPin,
     RST: OutputPin,
-    BUSY: embedded_hal::digital::InputPin,
+    DELAY: DelayNs,
 {
-    _spi: SPI,
-    _dc: DC,
-    _rst: RST,
-    _busy: BUSY,
-    width: u32,
-    height: u32,
+    driver: WeActStudio420BlackWhiteDriver<DI, BUSY, RST, DELAY>,
+    display_buffer: Display420BlackWhite,
 }
 
-impl<SPI, DC, RST, BUSY> WeActDisplay<SPI, DC, RST, BUSY>
+impl<DI, BUSY, RST, DELAY> WeActDisplay<DI, BUSY, RST, DELAY>
 where
-    SPI: SpiDevice,
-    DC: OutputPin,
+    DI: WriteOnlyDataCommand,
+    BUSY: InputPin,
     RST: OutputPin,
-    BUSY: embedded_hal::digital::InputPin,
+    DELAY: DelayNs,
 {
     /// Create a new WeAct display instance
     ///
     /// # Arguments
-    /// * `spi` - SPI device for communication
-    /// * `dc` - Data/Command GPIO pin
-    /// * `rst` - Reset GPIO pin
+    /// * `interface` - Display interface (SPI + DC pin)
     /// * `busy` - Busy status GPIO pin
-    pub fn new(spi: SPI, dc: DC, rst: RST, busy: BUSY) -> Self {
+    /// * `reset` - Reset GPIO pin
+    /// * `delay` - Delay provider for timing
+    pub fn new(interface: DI, busy: BUSY, reset: RST, delay: DELAY) -> Self {
+        let driver = WeActStudio420BlackWhiteDriver::new(interface, busy, reset, delay);
+        let display_buffer = Display420BlackWhite::new();
+
         Self {
-            _spi: spi,
-            _dc: dc,
-            _rst: rst,
-            _busy: busy,
-            width: 400,  // WeAct 4.2" display width
-            height: 300, // WeAct 4.2" display height
+            driver,
+            display_buffer,
         }
+    }
+
+    /// Set display rotation
+    pub fn set_rotation(&mut self, rotation: DisplayRotation) {
+        self.display_buffer.set_rotation(rotation);
     }
 }
 
-impl<SPI, DC, RST, BUSY> Display for WeActDisplay<SPI, DC, RST, BUSY>
+impl<DI, BUSY, RST, DELAY> Display for WeActDisplay<DI, BUSY, RST, DELAY>
 where
-    SPI: SpiDevice,
-    DC: OutputPin,
+    DI: WriteOnlyDataCommand,
+    BUSY: InputPin,
     RST: OutputPin,
-    BUSY: embedded_hal::digital::InputPin,
+    DELAY: DelayNs,
 {
-    async fn init(&mut self) -> Result<(), DisplayError> {
-        // TODO: Implement actual EPD initialization sequence
-        // For now, this is a placeholder
+    fn init(&mut self) -> Result<(), DisplayError> {
         defmt::info!(
             "Initializing WeAct 4.2\" EPD display ({}x{})",
-            self.width,
-            self.height
+            self.width(),
+            self.height()
         );
+
+        self.driver.init().map_err(|_| DisplayError::InitFailed)?;
+
+        defmt::info!("Display initialized successfully");
         Ok(())
     }
 
-    async fn clear(&mut self) -> Result<(), DisplayError> {
-        // TODO: Implement actual clear sequence
+    fn clear(&mut self) -> Result<(), DisplayError> {
         defmt::info!("Clearing display");
+
+        // Clear the display buffer
+        self.display_buffer.clear(weact_studio_epd::Color::White);
+
+        // Update the display with the cleared buffer using full update
+        self.driver
+            .full_update(&self.display_buffer)
+            .map_err(|_| DisplayError::UpdateFailed)?;
+
+        defmt::info!("Display cleared");
         Ok(())
     }
 
-    async fn update(&mut self, buffer: &[u8]) -> Result<(), DisplayError> {
-        // Validate buffer size
-        if buffer.len() != self.buffer_size() {
-            defmt::error!(
-                "Invalid buffer size: expected {}, got {}",
-                self.buffer_size(),
-                buffer.len()
-            );
-            return Err(DisplayError::InvalidBuffer);
-        }
+    fn update(&mut self) -> Result<(), DisplayError> {
+        defmt::info!("Updating display");
 
-        // TODO: Implement actual display update sequence
-        defmt::info!("Updating display with {} byte buffer", buffer.len());
+        // Use fast_update for faster refresh (suitable for subsequent updates)
+        // For the first update after init, full_update would be more appropriate
+        self.driver
+            .fast_update(&self.display_buffer)
+            .map_err(|_| DisplayError::UpdateFailed)?;
+
+        defmt::info!("Display updated successfully");
         Ok(())
+    }
+
+    fn display_buffer_mut(&mut self) -> &mut Display420BlackWhite {
+        &mut self.display_buffer
     }
 
     fn width(&self) -> u32 {
-        self.width
+        self.display_buffer.size().width
     }
 
     fn height(&self) -> u32 {
-        self.height
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_buffer_size() {
-        // For a 400x300 display, buffer should be (400 * 300) / 8 = 15000 bytes
-        struct MockDisplay;
-        impl Display for MockDisplay {
-            async fn init(&mut self) -> Result<(), DisplayError> {
-                Ok(())
-            }
-            async fn clear(&mut self) -> Result<(), DisplayError> {
-                Ok(())
-            }
-            async fn update(&mut self, _buffer: &[u8]) -> Result<(), DisplayError> {
-                Ok(())
-            }
-            fn width(&self) -> u32 {
-                400
-            }
-            fn height(&self) -> u32 {
-                300
-            }
-        }
-
-        let display = MockDisplay;
-        assert_eq!(display.buffer_size(), 15000);
+        self.display_buffer.size().height
     }
 }

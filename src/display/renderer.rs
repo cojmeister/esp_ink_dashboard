@@ -2,40 +2,47 @@
 
 use embedded_graphics::{
     draw_target::DrawTarget,
-    geometry::{Point, Size},
     mono_font::{ascii::*, MonoTextStyle},
-    pixelcolor::BinaryColor,
+    pixelcolor::PixelColor,
     prelude::*,
     primitives::{Line, PrimitiveStyle, Rectangle},
     text::{Alignment, Baseline, Text, TextStyleBuilder},
 };
 use heapless::String;
 
-/// Renderer for drawing to a framebuffer
-pub struct Renderer<'a> {
-    framebuffer: &'a mut [u8],
-    width: u32,
-    height: u32,
+/// Renderer for drawing to any display buffer that implements DrawTarget
+pub struct Renderer<'a, D, C>
+where
+    D: DrawTarget<Color = C>,
+    C: PixelColor,
+{
+    display: &'a mut D,
+    black_color: C,
+    white_color: C,
 }
 
-impl<'a> Renderer<'a> {
-    /// Create a new renderer with the given framebuffer
+impl<'a, D, C> Renderer<'a, D, C>
+where
+    D: DrawTarget<Color = C>,
+    C: PixelColor,
+{
+    /// Create a new renderer with the given display buffer
     ///
     /// # Arguments
-    /// * `framebuffer` - Buffer to draw into (1 bit per pixel, packed)
-    /// * `width` - Display width in pixels
-    /// * `height` - Display height in pixels
-    pub fn new(framebuffer: &'a mut [u8], width: u32, height: u32) -> Self {
+    /// * `display` - Display buffer to draw into
+    /// * `black_color` - Color to use for black pixels (text, lines, etc.)
+    /// * `white_color` - Color to use for white pixels (background)
+    pub fn new(display: &'a mut D, black_color: C, white_color: C) -> Self {
         Self {
-            framebuffer,
-            width,
-            height,
+            display,
+            black_color,
+            white_color,
         }
     }
 
-    /// Clear the framebuffer (set all pixels to white)
+    /// Clear the display buffer (set all pixels to white)
     pub fn clear(&mut self) {
-        self.framebuffer.fill(0xFF);
+        let _ = self.display.clear(self.white_color);
     }
 
     /// Draw text at the specified position
@@ -46,15 +53,13 @@ impl<'a> Renderer<'a> {
     /// * `y` - Y coordinate (baseline)
     /// * `font_size` - Font size (Small, Medium, Large)
     pub fn draw_text(&mut self, text: &str, x: i32, y: i32, font_size: FontSize) {
-        let mut buffer = BitBuffer::new(self.framebuffer, self.width, self.height);
-
         let style = match font_size {
-            FontSize::Small => MonoTextStyle::new(&FONT_6X10, BinaryColor::Off),
-            FontSize::Medium => MonoTextStyle::new(&FONT_9X15, BinaryColor::Off),
-            FontSize::Large => MonoTextStyle::new(&FONT_10X20, BinaryColor::Off),
+            FontSize::Small => MonoTextStyle::new(&FONT_6X10, self.black_color),
+            FontSize::Medium => MonoTextStyle::new(&FONT_9X15, self.black_color),
+            FontSize::Large => MonoTextStyle::new(&FONT_10X20, self.black_color),
         };
 
-        let _ = Text::new(text, Point::new(x, y), style).draw(&mut buffer);
+        let _ = Text::new(text, Point::new(x, y), style).draw(self.display);
     }
 
     /// Draw text with custom alignment
@@ -73,12 +78,10 @@ impl<'a> Renderer<'a> {
         font_size: FontSize,
         alignment: TextAlignment,
     ) {
-        let mut buffer = BitBuffer::new(self.framebuffer, self.width, self.height);
-
         let style = match font_size {
-            FontSize::Small => MonoTextStyle::new(&FONT_6X10, BinaryColor::Off),
-            FontSize::Medium => MonoTextStyle::new(&FONT_9X15, BinaryColor::Off),
-            FontSize::Large => MonoTextStyle::new(&FONT_10X20, BinaryColor::Off),
+            FontSize::Small => MonoTextStyle::new(&FONT_6X10, self.black_color),
+            FontSize::Medium => MonoTextStyle::new(&FONT_9X15, self.black_color),
+            FontSize::Large => MonoTextStyle::new(&FONT_10X20, self.black_color),
         };
 
         let text_style = TextStyleBuilder::new()
@@ -90,46 +93,44 @@ impl<'a> Renderer<'a> {
             .baseline(Baseline::Top)
             .build();
 
-        let _ = Text::with_text_style(text, Point::new(x, y), style, text_style).draw(&mut buffer);
+        let _ = Text::with_text_style(text, Point::new(x, y), style, text_style).draw(self.display);
     }
 
-    /// Draw a horizontal line
+    /// Draw a line
     pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
-        let mut buffer = BitBuffer::new(self.framebuffer, self.width, self.height);
         let _ = Line::new(Point::new(x1, y1), Point::new(x2, y2))
-            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
-            .draw(&mut buffer);
+            .into_styled(PrimitiveStyle::with_stroke(self.black_color, 1))
+            .draw(self.display);
     }
 
     /// Draw a rectangle outline
     pub fn draw_rect(&mut self, x: i32, y: i32, width: u32, height: u32) {
-        let mut buffer = BitBuffer::new(self.framebuffer, self.width, self.height);
         let _ = Rectangle::new(Point::new(x, y), Size::new(width, height))
-            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::Off, 1))
-            .draw(&mut buffer);
+            .into_styled(PrimitiveStyle::with_stroke(self.black_color, 1))
+            .draw(self.display);
     }
 
     /// Draw a filled rectangle
     pub fn draw_rect_filled(&mut self, x: i32, y: i32, width: u32, height: u32) {
-        let mut buffer = BitBuffer::new(self.framebuffer, self.width, self.height);
         let _ = Rectangle::new(Point::new(x, y), Size::new(width, height))
-            .into_styled(PrimitiveStyle::with_fill(BinaryColor::Off))
-            .draw(&mut buffer);
-    }
-
-    /// Get the framebuffer
-    pub fn framebuffer(&self) -> &[u8] {
-        self.framebuffer
+            .into_styled(PrimitiveStyle::with_fill(self.black_color))
+            .draw(self.display);
     }
 
     /// Get display width
-    pub fn width(&self) -> u32 {
-        self.width
+    pub fn width(&self) -> u32
+    where
+        D: OriginDimensions,
+    {
+        self.display.size().width
     }
 
     /// Get display height
-    pub fn height(&self) -> u32 {
-        self.height
+    pub fn height(&self) -> u32
+    where
+        D: OriginDimensions,
+    {
+        self.display.size().height
     }
 }
 
@@ -147,73 +148,6 @@ pub enum TextAlignment {
     Left,
     Center,
     Right,
-}
-
-/// Bit buffer for embedded-graphics DrawTarget
-///
-/// This adapter allows embedded-graphics to draw to our 1-bit packed framebuffer
-struct BitBuffer<'a> {
-    buffer: &'a mut [u8],
-    width: u32,
-    height: u32,
-}
-
-impl<'a> BitBuffer<'a> {
-    fn new(buffer: &'a mut [u8], width: u32, height: u32) -> Self {
-        Self {
-            buffer,
-            width,
-            height,
-        }
-    }
-
-    fn set_pixel(&mut self, x: u32, y: u32, color: BinaryColor) {
-        if x >= self.width || y >= self.height {
-            return;
-        }
-
-        let index = (y * self.width + x) as usize;
-        let byte_index = index / 8;
-        let bit_index = 7 - (index % 8);
-
-        if byte_index >= self.buffer.len() {
-            return;
-        }
-
-        match color {
-            BinaryColor::Off => {
-                // Black pixel (clear bit)
-                self.buffer[byte_index] &= !(1 << bit_index);
-            }
-            BinaryColor::On => {
-                // White pixel (set bit)
-                self.buffer[byte_index] |= 1 << bit_index;
-            }
-        }
-    }
-}
-
-impl<'a> DrawTarget for BitBuffer<'a> {
-    type Color = BinaryColor;
-    type Error = core::convert::Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        for Pixel(coord, color) in pixels.into_iter() {
-            if coord.x >= 0 && coord.y >= 0 {
-                self.set_pixel(coord.x as u32, coord.y as u32, color);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl<'a> OriginDimensions for BitBuffer<'a> {
-    fn size(&self) -> Size {
-        Size::new(self.width, self.height)
-    }
 }
 
 /// Utility function to truncate text to fit within a given width
@@ -262,6 +196,40 @@ mod tests {
     fn test_truncate_text_short() {
         let text = "Short";
         let truncated = truncate_text(text, 100, FontSize::Small);
+        assert_eq!(truncated.as_str(), text);
+    }
+
+    #[test]
+    fn test_truncate_text_exact_fit() {
+        let text = "Exact";
+        // "Exact" is 5 chars, at 6px per char = 30px
+        let truncated = truncate_text(text, 30, FontSize::Small);
+        assert_eq!(truncated.as_str(), text);
+    }
+
+    #[test]
+    fn test_truncate_text_very_short_width() {
+        let text = "Test";
+        // Width too small for even "..."
+        let truncated = truncate_text(text, 10, FontSize::Small);
+        assert_eq!(truncated.as_str(), "");
+    }
+
+    #[test]
+    fn test_font_size_char_widths() {
+        // Verify our font width assumptions
+        let text = "1234567890"; // 10 characters
+
+        // Small font: 6px per char, 60px for 10 chars
+        let truncated = truncate_text(text, 60, FontSize::Small);
+        assert_eq!(truncated.as_str(), text);
+
+        // Medium font: 9px per char, 90px for 10 chars
+        let truncated = truncate_text(text, 90, FontSize::Medium);
+        assert_eq!(truncated.as_str(), text);
+
+        // Large font: 10px per char, 100px for 10 chars
+        let truncated = truncate_text(text, 100, FontSize::Large);
         assert_eq!(truncated.as_str(), text);
     }
 }
