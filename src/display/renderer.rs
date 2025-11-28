@@ -50,7 +50,7 @@ where
     /// # Arguments
     /// * `text` - Text to draw
     /// * `x` - X coordinate
-    /// * `y` - Y coordinate (baseline)
+    /// * `y` - Y coordinate (top of text)
     /// * `font_size` - Font size (Small, Medium, Large)
     pub fn draw_text(&mut self, text: &str, x: i32, y: i32, font_size: FontSize) {
         let style = match font_size {
@@ -59,7 +59,9 @@ where
             FontSize::Large => MonoTextStyle::new(&FONT_10X20, self.black_color),
         };
 
-        let _ = Text::new(text, Point::new(x, y), style).draw(self.display);
+        let text_style = TextStyleBuilder::new().baseline(Baseline::Top).build();
+
+        let _ = Text::with_text_style(text, Point::new(x, y), style, text_style).draw(self.display);
     }
 
     /// Draw text with custom alignment

@@ -84,7 +84,7 @@ impl DefaultLayout {
         C: PixelColor,
     {
         let x = Self::PADDING;
-        let mut y = Self::CONTENT_Y + 5;
+        let mut y = Self::CONTENT_Y + 8;
 
         // Title
         renderer.draw_text("Calendar", x, y, FontSize::Medium);
@@ -135,7 +135,7 @@ impl DefaultLayout {
         C: PixelColor,
     {
         let x = Self::COLUMN_DIVIDER_X + Self::PADDING;
-        let mut y = Self::CONTENT_Y + 5;
+        let mut y = Self::CONTENT_Y + 8;
 
         // Title
         renderer.draw_text("Tasks", x, y, FontSize::Medium);
