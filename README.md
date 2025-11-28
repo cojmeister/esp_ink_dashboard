@@ -72,18 +72,21 @@ src/
 ## Development Status
 
 **Phase 1: Display & Layout** ✅ Complete
+
 - Display driver integration
 - Rendering engine
 - Layout system with default template
 - Unit tests for core logic
 
 **Phase 2: Network & Services** 🔄 Planned
+
 - WiFi management
 - HTTP client
 - Google Calendar/Tasks API
 - Weather API integration
 
 **Phase 3: Configuration & OTA** 🔄 Planned
+
 - Web configuration interface
 - OAuth2 flow
 - OTA update system
@@ -95,9 +98,31 @@ src/
 - WeAct Studio 4.2" e-ink display
 - Power supply (USB or battery)
 
+### Wiring
+
+Connect the WeAct Studio 4.2" E-Paper display to ESP32 DevKit V1 as follows:
+
+| E-Paper Pin | Function     | ESP32 DevKit V1 Pin | GPIO Number |
+| ----------- | ------------ | ------------------- | ----------- |
+| VCC         | Power        | 3.3V                | -           |
+| GND         | Ground       | GND                 | -           |
+| SDA (MOSI)  | SPI MOSI     | D23                 | GPIO23      |
+| SCL (SCLK)  | SPI Clock    | D18                 | GPIO18      |
+| CS          | Chip Select  | D5                  | GPIO5       |
+| D/C         | Data/Command | TX2                 | GPIO17      |
+| RES (RST)   | Reset        | RX2                 | GPIO16      |
+| BUSY        | Busy Status  | D4                  | GPIO4       |
+
+**Important Notes:**
+
+- Use **3.3V** for VCC, NOT 5V
+- GPIO19 (MISO) is configured in code but not connected (display is write-only)
+- Pin configuration is defined in `src/bin/main.rs:59-66`
+
 ## Testing Philosophy
 
 This project demonstrates how to unit test `no_std` embedded code:
+
 - **Hardware-independent logic** tested on host (fast feedback)
 - **Hardware-specific code** tested on device (manual/integration)
 - Clean separation via conditional compilation
