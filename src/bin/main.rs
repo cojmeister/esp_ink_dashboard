@@ -19,8 +19,9 @@ use esp_ink_dashboard::display::renderer::Renderer;
 use esp_ink_dashboard::layout::templates::DefaultLayout;
 use esp_ink_dashboard::layout::{
     CalendarEvent, Commute, DashboardData, DateTime, DayOfWeek, LayoutTemplate, Task, TaskPriority,
-    Weather,
 };
+use esp_ink_dashboard::services::weather::Weather;
+use esp_ink_dashboard::storage::FlashStorage;
 use heapless::{String, Vec};
 use {esp_backtrace as _, esp_println as _};
 
@@ -41,6 +42,38 @@ async fn main(spawner: Spawner) {
     esp_hal_embassy::init(timer0.timer0);
 
     info!("Embassy initialized!");
+
+    // Initialize flash storage
+    info!("Initializing flash storage...");
+
+    match FlashStorage::new() {
+        Ok(mut storage) => {
+            info!("Flash storage initialized");
+
+            // Test write/read string
+            match storage.read_string::<32>("test_key") {
+                Ok(value) => info!("Read: '{}'", value.as_str()),
+                Err(e) => {
+                    info!("Read failed: {:?}", e);
+                    match storage.write_string("test_key", "Hello Flash!") {
+                        Ok(_) => {
+                            info!("Wrote test_key");
+                        }
+                        Err(e) => info!("Write failed: {:?}", e),
+                    }
+                }
+            }
+
+            // Test u32
+            if storage.write_u32("counter", 42).is_ok() {
+                if let Ok(val) = storage.read_u32("counter") {
+                    info!("Counter: {}", val);
+                }
+            }
+        }
+        Err(e) => info!("Flash storage init failed: {:?}", e),
+    }
+    info!("Flash storage test complete");
 
     // Initialize WiFi (for future use)
     let rng = esp_hal::rng::Rng::new(peripherals.RNG);

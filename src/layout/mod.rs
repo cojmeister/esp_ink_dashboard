@@ -3,6 +3,7 @@
 pub mod templates;
 
 use crate::display::renderer::Renderer;
+use crate::services::weather::Weather;
 use heapless::{String, Vec};
 
 /// Dashboard data to be displayed
@@ -111,15 +112,6 @@ impl DayOfWeek {
             DayOfWeek::Sunday => "Sun",
         }
     }
-}
-
-/// Weather information
-#[derive(Debug, Clone)]
-pub struct Weather {
-    pub temperature: i16, // in degrees Celsius
-    pub feels_like: i16,
-    pub condition: String<64>,
-    pub humidity: u8,
 }
 
 /// Calendar event

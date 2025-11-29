@@ -1,0 +1,23 @@
+# bacon.toml
+default_job = "check"
+env.CARGO_TERM_COLOR = "always"
+
+[jobs.check]
+command = ["cargo", "check", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+need_stdout = false
+
+[jobs.check-all]
+command = ["cargo", "check", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+need_stdout = false
+
+# Run clippy on the default target
+[jobs.clippy]
+command = ["cargo", "clippy", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+need_stdout = false
+
+[jobs.test]
+# The command to execute. This might run a specific test binary you've set up.
+command = ["cargo", "test", "--lib", "--no-default-features"]
+# Optional: Set allow_warnings = true if you want subsequent jobs to run even with warnings.
+allow_warnings = true
+need_stdout = true
