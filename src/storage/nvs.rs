@@ -149,7 +149,7 @@ impl FlashStorage {
 
         let mut offset = Self::HEADER_SIZE;
 
-        for entry in 0..count {
+        for _ in 0..count {
             // Read entry header (key_len + value_len)
             let mut entry_header = [0u8; Self::ENTRY_HEADER_SIZE];
             self.storage
@@ -659,5 +659,186 @@ mod tests {
     fn test_commit() {
         let mut storage = FlashStorage::new().unwrap();
         assert!(storage.commit().is_ok());
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_string_round_trip() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write a string value
+        let test_key = "test_str";
+        let test_value = "Hello, Flash!";
+        storage.write_string(test_key, test_value).unwrap();
+
+        // Read it back
+        let read_value: String<32> = storage.read_string(test_key).unwrap();
+        assert_eq!(read_value.as_str(), test_value);
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_numeric_round_trips() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Test u8
+        storage.write_u8("u8_key", 42).unwrap();
+        assert_eq!(storage.read_u8("u8_key").unwrap(), 42);
+
+        // Test u16
+        storage.write_u16("u16_key", 1234).unwrap();
+        assert_eq!(storage.read_u16("u16_key").unwrap(), 1234);
+
+        // Test u32
+        storage.write_u32("u32_key", 123456).unwrap();
+        assert_eq!(storage.read_u32("u32_key").unwrap(), 123456);
+
+        // Test u64
+        storage.write_u64("u64_key", 9876543210).unwrap();
+        assert_eq!(storage.read_u64("u64_key").unwrap(), 9876543210);
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_blob_round_trip() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        let test_data = b"binary data with \x00 null bytes";
+        storage.write_blob("blob_key", test_data).unwrap();
+
+        let mut buffer = [0u8; 64];
+        let len = storage.read_blob("blob_key", &mut buffer).unwrap();
+
+        assert_eq!(len, test_data.len());
+        assert_eq!(&buffer[..len], test_data);
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_multiple_entries() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write multiple entries
+        storage.write_string("key1", "value1").unwrap();
+        storage.write_string("key2", "value2").unwrap();
+        storage.write_string("key3", "value3").unwrap();
+        storage.write_u32("key4", 12345).unwrap();
+        storage.write_u64("key5", 67890).unwrap();
+
+        // Verify all can be read back
+        assert_eq!(
+            storage.read_string::<16>("key1").unwrap().as_str(),
+            "value1"
+        );
+        assert_eq!(
+            storage.read_string::<16>("key2").unwrap().as_str(),
+            "value2"
+        );
+        assert_eq!(
+            storage.read_string::<16>("key3").unwrap().as_str(),
+            "value3"
+        );
+        assert_eq!(storage.read_u32("key4").unwrap(), 12345);
+        assert_eq!(storage.read_u64("key5").unwrap(), 67890);
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_key_update() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write initial value
+        storage.write_string("update_key", "original").unwrap();
+        assert_eq!(
+            storage.read_string::<16>("update_key").unwrap().as_str(),
+            "original"
+        );
+
+        // Update the value
+        storage.write_string("update_key", "updated").unwrap();
+        assert_eq!(
+            storage.read_string::<16>("update_key").unwrap().as_str(),
+            "updated"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_delete_key() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write and verify
+        storage.write_string("del_key", "to_delete").unwrap();
+        assert!(storage.read_string::<16>("del_key").is_ok());
+
+        // Delete and verify
+        storage.delete("del_key").unwrap();
+        assert_eq!(
+            storage.read_string::<16>("del_key").unwrap_err(),
+            StorageError::KeyNotFound
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_storage_capacity() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write up to MAX_ENTRIES (50)
+        for i in 0..50 {
+            let key = heapless::String::<16>::try_from(format!("key{}", i).as_str()).unwrap();
+            storage.write_u32(&key, i as u32).unwrap();
+        }
+
+        // 51st entry should fail
+        assert_eq!(
+            storage.write_u32("key50", 50).unwrap_err(),
+            StorageError::StorageFull
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_buffer_alignment() {
+        // Verify all buffer sizes are 4-byte aligned
+        assert_eq!(FlashStorage::HEADER_SIZE % 4, 0);
+        assert_eq!(FlashStorage::ENTRY_HEADER_SIZE % 4, 0);
+        assert_eq!(MAX_KEY_LEN % 4, 0);
+        assert_eq!(MAX_VALUE_LEN % 4, 0);
+    }
+
+    #[test]
+    fn test_clear_storage() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Write some data
+        storage.write_string("key1", "value1").unwrap();
+        storage.write_u32("key2", 123).unwrap();
+
+        // Clear storage
+        storage.clear().unwrap();
+
+        // Verify data is gone
+        assert_eq!(
+            storage.read_string::<16>("key1").unwrap_err(),
+            StorageError::KeyNotFound
+        );
+        assert_eq!(
+            storage.read_u32("key2").unwrap_err(),
+            StorageError::KeyNotFound
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "embedded")]
+    fn test_value_too_large() {
+        let mut storage = FlashStorage::new().unwrap();
+
+        // Try to write a value larger than MAX_VALUE_LEN (512 bytes)
+        let large_data = [0u8; 513];
+        assert_eq!(
+            storage.write_blob("large", &large_data).unwrap_err(),
+            StorageError::ValueTooLarge
+        );
     }
 }
