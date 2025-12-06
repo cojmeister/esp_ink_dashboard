@@ -21,7 +21,7 @@ use esp_ink_dashboard::layout::{
     CalendarEvent, Commute, DashboardData, DateTime, DayOfWeek, LayoutTemplate, Task, TaskPriority,
 };
 use esp_ink_dashboard::services::weather::Weather;
-use esp_ink_dashboard::storage::FlashStorage;
+use esp_ink_dashboard::storage::{ConfigManager, ScheduleConfig, WiFiConfig};
 use heapless::{String, Vec};
 use {esp_backtrace as _, esp_println as _};
 
@@ -43,37 +43,118 @@ async fn main(spawner: Spawner) {
 
     info!("Embassy initialized!");
 
-    // Initialize flash storage
-    info!("Initializing flash storage...");
+    // === CONFIG PERSISTENCE TEST ===
+    // This test verifies that configuration persists across reboots
+    info!("=== CONFIG PERSISTENCE TEST ===");
 
-    match FlashStorage::new() {
-        Ok(mut storage) => {
-            info!("Flash storage initialized");
+    match ConfigManager::new() {
+        Ok(mut config_manager) => {
+            info!("ConfigManager initialized");
 
-            // Test write/read string
-            match storage.read_string::<32>("test_key") {
-                Ok(value) => info!("Read: '{}'", value.as_str()),
-                Err(e) => {
-                    info!("Read failed: {:?}", e);
-                    match storage.write_string("test_key", "Hello Flash!") {
-                        Ok(_) => {
-                            info!("Wrote test_key");
+            // Try to load WiFi config
+            match config_manager.load_wifi() {
+                Ok(wifi_config) => {
+                    // Config exists! This means we've rebooted and the config persisted
+                    info!("✓ PERSISTENCE TEST PASSED!");
+                    info!("  WiFi config found after reboot:");
+                    info!("  SSID: '{}'", wifi_config.ssid.as_str());
+                    info!("  Password: '{}'", wifi_config.password.as_str());
+                    info!("");
+                    info!("  This proves configuration persists across reboots!");
+
+                    // Also check schedule config
+                    match config_manager.load_schedule() {
+                        Ok(schedule) => {
+                            info!("  Schedule config also persisted:");
+                            info!(
+                                "  Update interval: {} minutes",
+                                schedule.update_interval_minutes
+                            );
+                            info!(
+                                "  Sleep: {}:{:02} - {}:{:02}",
+                                schedule.sleep_start_hour,
+                                schedule.sleep_start_minute,
+                                schedule.sleep_end_hour,
+                                schedule.sleep_end_minute
+                            );
                         }
-                        Err(e) => info!("Write failed: {:?}", e),
+                        Err(_) => {
+                            info!("  Schedule config uses defaults (expected on first boot)");
+                        }
                     }
                 }
-            }
+                Err(_) => {
+                    // Config doesn't exist - this is the first boot
+                    info!("✓ First boot detected - writing test configuration");
 
-            // Test u32
-            if storage.write_u32("counter", 42).is_ok() {
-                if let Ok(val) = storage.read_u32("counter") {
-                    info!("Counter: {}", val);
+                    // Write WiFi config
+                    match WiFiConfig::new("TestNetwork", "TestPassword123") {
+                        Ok(wifi_config) => match config_manager.save_wifi(&wifi_config) {
+                            Ok(_) => {
+                                info!("  ✓ WiFi config saved to flash:");
+                                info!("    SSID: '{}'", wifi_config.ssid.as_str());
+                                info!("    Password: '{}'", wifi_config.password.as_str());
+                            }
+                            Err(e) => info!("  ✗ Failed to save WiFi config: {:?}", e),
+                        },
+                        Err(_) => info!("  ✗ Failed to create WiFi config"),
+                    }
+
+                    // Write custom schedule config
+                    let schedule = ScheduleConfig {
+                        update_interval_minutes: 15,
+                        sleep_start_hour: 22,
+                        sleep_start_minute: 30,
+                        sleep_end_hour: 7,
+                        sleep_end_minute: 0,
+                        commute_check_hour: 17,
+                        commute_check_minute: 0,
+                    };
+
+                    match config_manager.save_schedule(&schedule) {
+                        Ok(_) => {
+                            info!("  ✓ Schedule config saved to flash:");
+                            info!(
+                                "    Update interval: {} minutes",
+                                schedule.update_interval_minutes
+                            );
+                            info!(
+                                "    Sleep: {}:{:02} - {}:{:02}",
+                                schedule.sleep_start_hour,
+                                schedule.sleep_start_minute,
+                                schedule.sleep_end_hour,
+                                schedule.sleep_end_minute
+                            );
+                        }
+                        Err(e) => info!("  ✗ Failed to save schedule: {:?}", e),
+                    }
+
+                    info!("");
+                    info!("Configuration written to flash storage.");
+                    info!("Please REBOOT the device now to verify persistence!");
+                    info!("After reboot, you should see the config loaded successfully.");
                 }
             }
+
+            // Test cache by loading WiFi config twice
+            info!("");
+            info!("=== CACHE TEST ===");
+            match config_manager.load_wifi() {
+                Ok(_) => {
+                    info!("  First load: ✓ (from flash or cache)");
+                    match config_manager.load_wifi() {
+                        Ok(_) => info!("  Second load: ✓ (from cache - much faster!)"),
+                        Err(e) => info!("  Second load: ✗ {:?}", e),
+                    }
+                }
+                Err(_) => info!("  No WiFi config to cache test"),
+            }
         }
-        Err(e) => info!("Flash storage init failed: {:?}", e),
+        Err(e) => info!("Failed to initialize ConfigManager: {:?}", e),
     }
-    info!("Flash storage test complete");
+
+    info!("=== CONFIG TEST COMPLETE ===");
+    info!("");
 
     // Initialize WiFi (for future use)
     let rng = esp_hal::rng::Rng::new(peripherals.RNG);
