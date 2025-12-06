@@ -454,7 +454,7 @@ Note: These tests would need a test-specific flash simulator or require running 
 - ⚠️  Persistence testing pending (requires hardware)
 - ⚠️  Additional unit tests recommended (see above)
 
-#### 2.2 Configuration Structures ✅
+w#### 2.2 Configuration Structures ✅
 **File**: `src/storage/config.rs`
 
 **Implemented**:

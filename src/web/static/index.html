@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32 Dashboard Config</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; line-height: 1.6; padding: 20px; max-width: 800px; margin: 0 auto; background: #f4f4f4; }
+        header { background: #333; color: #fff; padding: 20px; border-radius: 5px; margin-bottom: 20px; }
+        header h1 { font-size: 24px; }
+        header p { font-size: 14px; color: #ccc; }
+        section { background: #fff; padding: 20px; margin-bottom: 15px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        h2 { color: #333; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #007bff; padding-bottom: 5px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; }
+        input[type="text"], input[type="password"], input[type="number"], input[type="time"], select { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        button { background: #007bff; color: #fff; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        button:hover { background: #0056b3; }
+        .danger-button { background: #dc3545; }
+        .danger-button:hover { background: #c82333; }
+        fieldset { border: 1px solid #ddd; padding: 15px; margin-bottom: 15px; border-radius: 4px; }
+        legend { font-weight: bold; color: #555; padding: 0 10px; }
+        .status { background: #e8f4f8; border-left: 4px solid #007bff; }
+        .status p { margin: 5px 0; }
+        .status span { font-weight: bold; color: #007bff; }
+        .danger { background: #fff5f5; border-left: 4px solid #dc3545; }
+        small { color: #777; font-size: 12px; }
+        small a { color: #007bff; }
+        .checkbox-label { display: flex; align-items: center; margin-bottom: 10px; }
+        .checkbox-label input[type="checkbox"] { width: auto; margin-right: 10px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>ESP32 E-Ink Dashboard</h1>
+        <p>Configuration Interface v0.1.0</p>
+    </header>
+
+    <section class="status">
+        <h2>System Status</h2>
+        <p>WiFi: <span>Connected</span></p>
+        <p>IP Address: <span id="ip">Check network settings</span></p>
+        <p>Free Memory: <span>~40KB</span></p>
+        <form action="/refresh" method="post" style="margin-top: 10px;">
+            <button type="submit">Trigger Manual Update</button>
+        </form>
+    </section>
+
+    <section>
+        <h2>WiFi Configuration</h2>
+        <form action="/config/wifi" method="post">
+            <label>Network SSID:
+                <input type="text" name="ssid" required maxlength="32" placeholder="YourNetworkName">
+            </label>
+            <label>Password:
+                <input type="password" name="password" required maxlength="64" placeholder="YourPassword">
+            </label>
+            <button type="submit">Save WiFi Settings</button>
+        </form>
+        <small>Device will reconnect after saving new WiFi credentials</small>
+    </section>
+
+    <section>
+        <h2>Google Calendar &amp; Tasks</h2>
+        <form action="/config/google" method="post">
+            <label>Client ID:
+                <input type="text" name="client_id" required maxlength="256" placeholder="xxxxx.apps.googleusercontent.com">
+            </label>
+            <label>Client Secret:
+                <input type="password" name="client_secret" required maxlength="128" placeholder="Your client secret">
+            </label>
+            <button type="submit">Save Google Settings</button>
+        </form>
+        <small>Get OAuth credentials from <a href="https://console.cloud.google.com" target="_blank">Google Cloud Console</a></small>
+    </section>
+
+    <section>
+        <h2>Weather</h2>
+        <form action="/config/weather" method="post">
+            <label>API Key:
+                <input type="text" name="api_key" required maxlength="64" placeholder="Your OpenWeather API key">
+            </label>
+            <label>Location:
+                <input type="text" name="location" required maxlength="64" placeholder="City name or lat,lon">
+            </label>
+            <label>Temperature Units:
+                <select name="units">
+                    <option value="metric">Celsius</option>
+                    <option value="imperial">Fahrenheit</option>
+                </select>
+            </label>
+            <button type="submit">Save Weather Settings</button>
+        </form>
+        <small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier available)</small>
+    </section>
+
+    <section>
+        <h2>Update Schedule</h2>
+        <form action="/config/schedule" method="post">
+            <label>Update Interval (minutes):
+                <input type="number" name="interval" min="5" max="1440" value="10" required>
+            </label>
+
+            <fieldset>
+                <legend>Sleep Schedule</legend>
+                <label>Sleep Start Time:
+                    <input type="time" name="sleep_start" value="19:00" required>
+                </label>
+                <label>Sleep End Time:
+                    <input type="time" name="sleep_end" value="08:00" required>
+                </label>
+            </fieldset>
+
+            <fieldset>
+                <legend>Commute Check</legend>
+                <label>Check Time:
+                    <input type="time" name="commute_time" value="16:30" required>
+                </label>
+            </fieldset>
+
+            <button type="submit">Save Schedule</button>
+        </form>
+    </section>
+
+    <section>
+        <h2>Commute Settings</h2>
+        <form action="/config/commute" method="post">
+            <div class="checkbox-label">
+                <input type="checkbox" name="enabled" value="1" id="commute_enabled">
+                <label for="commute_enabled" style="font-weight: normal; margin-bottom: 0;">Enable Commute Display</label>
+            </div>
+            <label>Origin Address:
+                <input type="text" name="origin" maxlength="128" placeholder="1600 Amphitheatre Parkway, Mountain View, CA">
+            </label>
+            <label>Destination Address:
+                <input type="text" name="destination" maxlength="128" placeholder="Home address">
+            </label>
+            <button type="submit">Save Commute Settings</button>
+        </form>
+        <small>Note: Google Maps API may require billing setup</small>
+    </section>
+
+    <section>
+        <h2>Display Layout</h2>
+        <form action="/config/layout" method="post">
+            <div class="checkbox-label">
+                <input type="checkbox" name="show_calendar" value="1" id="show_cal" checked>
+                <label for="show_cal" style="font-weight: normal; margin-bottom: 0;">Show Calendar Events</label>
+            </div>
+            <div class="checkbox-label">
+                <input type="checkbox" name="show_tasks" value="1" id="show_tasks" checked>
+                <label for="show_tasks" style="font-weight: normal; margin-bottom: 0;">Show Tasks</label>
+            </div>
+            <div class="checkbox-label">
+                <input type="checkbox" name="show_weather" value="1" id="show_weather" checked>
+                <label for="show_weather" style="font-weight: normal; margin-bottom: 0;">Show Weather</label>
+            </div>
+            <div class="checkbox-label">
+                <input type="checkbox" name="show_commute" value="1" id="show_commute" checked>
+                <label for="show_commute" style="font-weight: normal; margin-bottom: 0;">Show Commute Time</label>
+            </div>
+
+            <label>Max Calendar Events (1-10):
+                <input type="number" name="max_calendar" min="1" max="10" value="5" required>
+            </label>
+            <label>Max Tasks (1-10):
+                <input type="number" name="max_tasks" min="1" max="10" value="7" required>
+            </label>
+
+            <button type="submit">Save Layout Settings</button>
+        </form>
+    </section>
+
+    <section class="danger">
+        <h2>Danger Zone</h2>
+        <p>Factory reset will erase all saved configurations including WiFi credentials.</p>
+        <form action="/reset" method="post" onsubmit="return confirm('Are you sure? This will erase ALL settings and you will need to reconfigure the device.');" style="margin-top: 10px;">
+            <button type="submit" class="danger-button">Factory Reset</button>
+        </form>
+    </section>
+
+    <footer style="text-align: center; margin-top: 30px; color: #777; font-size: 12px;">
+        <p>ESP32 E-Ink Dashboard | Phase 3: Network &amp; Web Server</p>
+    </footer>
+</body>
+</html>
