@@ -10,21 +10,10 @@ use defmt::info;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
-use esp_hal::delay::Delay;
-use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
-use esp_hal::spi::master::{Config as SpiConfig, Spi};
 use esp_hal::timer::timg::TimerGroup;
-use esp_ink_dashboard::display::driver::{Display, WeActDisplay};
-use esp_ink_dashboard::display::renderer::Renderer;
-use esp_ink_dashboard::layout::templates::DefaultLayout;
-use esp_ink_dashboard::layout::{
-    CalendarEvent, Commute, DashboardData, DateTime, DayOfWeek, LayoutTemplate, Task, TaskPriority,
-};
-use esp_ink_dashboard::network::WiFiManager;
-use esp_ink_dashboard::services::weather::Weather;
-use esp_ink_dashboard::storage::{ConfigManager, ScheduleConfig, WiFiConfig};
+use esp_ink_dashboard::storage::ConfigManager;
 use esp_ink_dashboard::web::server::WebServer;
-use heapless::{String, Vec};
+use esp_ink_dashboard::{network::WiFiManager, storage::WiFiConfig};
 use {esp_backtrace as _, esp_println as _};
 
 // Network stack imports
@@ -43,17 +32,90 @@ async fn main(spawner: Spawner) {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    esp_alloc::heap_allocator!(size: 64 * 1024);
+    // Use 72KB in main DRAM + 64KB in dram2_seg for larger heap
+    // This avoids linker errors while providing more memory
+    esp_alloc::heap_allocator!(size: 72 * 1024);
+    // Add dram2 segment (otherwise unused) - this provides ~64KB extra
+    esp_alloc::heap_allocator!(#[link_section = ".dram2_uninit"] size: 64 * 1024);
 
     let timer0 = TimerGroup::new(peripherals.TIMG1);
     let timer1 = TimerGroup::new(peripherals.TIMG0);
     esp_hal_embassy::init(timer0.timer0);
 
-    info!("Embassy initialized!");
+    defmt::debug!("Embassy initialized!");
 
-    // Initialize WiFi early (before other peripherals)
+    // Initialize WiFi and network stack
+    info!("Initializing WiFi...");
     let mut rng = esp_hal::rng::Rng::new(peripherals.RNG);
     let seed = rng.random() as u64;
+
+    static WIFI_INIT: StaticCell<esp_wifi::EspWifiController> = StaticCell::new();
+    let wifi_init =
+        WIFI_INIT.init(esp_wifi::init(timer1.timer0, rng).expect("Failed to initialize WiFi"));
+
+    let (wifi_controller, interfaces) =
+        esp_wifi::wifi::new(wifi_init, peripherals.WIFI).expect("Failed to create WiFi interface");
+
+    // Log heap stats after WiFi init (before network stack)
+    let stats = esp_alloc::HEAP.stats();
+    info!("Heap after WiFi init: {}", stats);
+
+    // Initialize ConfigManager early (before network stack to reduce fragmentation)
+    let mut config_manager = ConfigManager::new().expect("Failed to initialize ConfigManager");
+
+    // Initialize WiFi manager and attempt to connect BEFORE creating network stack
+    // This reduces heap fragmentation since network stack allocates buffers
+    let mut wifi_manager = WiFiManager::new(wifi_controller);
+
+    // Log heap stats before WiFi connect
+    let stats = esp_alloc::HEAP.stats();
+    info!("Heap before WiFi connect: {}", stats);
+
+    // Check internal memory specifically (what esp-wifi uses)
+    let internal_free = esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into());
+    info!("Internal memory free: {} bytes", internal_free);
+
+    // Try to load WiFi config and connect
+    match config_manager.load_wifi() {
+        Ok(wifi_config) => {
+            info!("Found saved WiFi config, attempting to connect...");
+            match wifi_manager.connect(&wifi_config).await {
+                Ok(_) => {
+                    info!("WiFi connected successfully!");
+                }
+                Err(e) => {
+                    info!("Failed to connect to WiFi: {:?}", e);
+                    info!("Please configure WiFi via web interface");
+                }
+            }
+        }
+        Err(_) => {
+            info!("No WiFi config found - please configure via web interface");
+        }
+    }
+
+    // Create network stack configuration (DHCP)
+    let net_config = NetConfig::dhcpv4(Default::default());
+
+    // Create network stack resources
+    static STACK_RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
+    let stack_resources = STACK_RESOURCES.init(StackResources::<3>::new());
+
+    let (stack, runner) = embassy_net::new(interfaces.sta, net_config, stack_resources, seed);
+
+    info!("Network stack created");
+
+    // Spawn network task
+    spawner.spawn(net_task(runner)).unwrap();
+    info!("Network task spawned");
+
+    // Spawn web server task (convert stack to static reference)
+    static STACK_CELL: StaticCell<Stack> = StaticCell::new();
+    let stack_ref = STACK_CELL.init(stack);
+    spawner
+        .spawn(web_server_task(stack_ref, config_manager))
+        .unwrap();
+    info!("Web server task spawned");
 
     // Main loop - just keep alive for now
     loop {
@@ -68,11 +130,8 @@ async fn net_task(mut runner: embassy_net::Runner<'static, WifiDevice<'static>>)
 }
 
 #[embassy_executor::task]
-async fn web_server_task(
-    stack: &'static Stack<'static>,
-    config_manager: &'static mut ConfigManager,
-) -> ! {
-    let mut web_server = WebServer::new(config_manager);
+async fn web_server_task(stack: &'static Stack<'static>, mut config_manager: ConfigManager) -> ! {
+    let mut web_server = WebServer::new(&mut config_manager);
     web_server.run::<3, 1024, 1024>(stack).await
 }
 
@@ -88,89 +147,4 @@ async fn update_task() {
         Timer::after(Duration::from_secs(600)).await; // 10 minutes
         info!("Update task would refresh data here");
     }
-}
-
-fn create_mock_data() -> DashboardData {
-    let mut data = DashboardData::default();
-
-    // Set current date/time
-    data.datetime = DateTime {
-        year: 2024,
-        month: 1,
-        day: 15,
-        hour: 15,
-        minute: 30,
-        day_of_week: DayOfWeek::Monday,
-    };
-
-    // Set weather
-    data.weather = Some(Weather {
-        temperature: 18,
-        feels_like: 16,
-        condition: String::try_from("Partly Cloudy").unwrap(),
-        humidity: 65,
-    });
-
-    // Add calendar events
-    let mut events = Vec::new();
-    let _ = events.push(CalendarEvent {
-        title: String::try_from("Team Meeting").unwrap(),
-        start_time: String::try_from("09:00").unwrap(),
-        end_time: String::try_from("10:00").unwrap(),
-        location: Some(String::try_from("Conference Room A").unwrap()),
-    });
-    let _ = events.push(CalendarEvent {
-        title: String::try_from("Code Review").unwrap(),
-        start_time: String::try_from("14:00").unwrap(),
-        end_time: String::try_from("14:30").unwrap(),
-        location: None,
-    });
-    let _ = events.push(CalendarEvent {
-        title: String::try_from("Project Planning Session").unwrap(),
-        start_time: String::try_from("16:00").unwrap(),
-        end_time: String::try_from("17:00").unwrap(),
-        location: Some(String::try_from("Zoom").unwrap()),
-    });
-    data.calendar_events = events;
-
-    // Add tasks
-    let mut tasks = Vec::new();
-    let _ = tasks.push(Task {
-        title: String::try_from("Complete Phase 1 implementation").unwrap(),
-        due_date: Some(String::try_from("Today").unwrap()),
-        priority: TaskPriority::High,
-    });
-    let _ = tasks.push(Task {
-        title: String::try_from("Review pull requests").unwrap(),
-        due_date: Some(String::try_from("Tomorrow").unwrap()),
-        priority: TaskPriority::Medium,
-    });
-    let _ = tasks.push(Task {
-        title: String::try_from("Update documentation").unwrap(),
-        due_date: None,
-        priority: TaskPriority::Low,
-    });
-    let _ = tasks.push(Task {
-        title: String::try_from("Fix display rendering bug").unwrap(),
-        due_date: Some(String::try_from("Wed, Jan 17").unwrap()),
-        priority: TaskPriority::High,
-    });
-    let _ = tasks.push(Task {
-        title: String::try_from("Test OTA updates").unwrap(),
-        due_date: Some(String::try_from("Fri, Jan 19").unwrap()),
-        priority: TaskPriority::Medium,
-    });
-    data.tasks = tasks;
-
-    // Add commute info
-    data.commute = Some(Commute {
-        duration_minutes: 25,
-        with_traffic_minutes: 35,
-        route_name: String::try_from("Home via Main St").unwrap(),
-    });
-
-    // Set last update time (clone because DateTime doesn't implement Copy)
-    data.last_update = data.datetime.clone();
-
-    data
 }

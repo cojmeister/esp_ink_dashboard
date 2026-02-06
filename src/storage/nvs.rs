@@ -17,6 +17,9 @@ use heapless::String;
 #[cfg(feature = "embedded")]
 use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 
+#[cfg(feature = "embedded")]
+extern crate alloc;
+
 // Flash layout constants
 const FLASH_SECTOR_SIZE: usize = 4096; // 4KB sector
 const STORAGE_OFFSET: u32 = 0x9000; // NVS partition offset from partitions.csv
@@ -127,30 +130,35 @@ impl FlashStorage {
         Ok(())
     }
 
-    /// Read all entries from flash into a buffer
-    fn read_entries(
-        &mut self,
-    ) -> Result<heapless::Vec<(String<16>, heapless::Vec<u8, 512>), 50>, StorageError> {
-        let mut entries = heapless::Vec::new();
+    /// Size of one entry on flash: header + key + value
+    const ENTRY_SIZE: usize = Self::ENTRY_HEADER_SIZE + MAX_KEY_LEN + MAX_VALUE_LEN;
 
-        defmt::debug!("Reading entry count from flash");
-        // Read header
+    /// Read the entry count from the flash header
+    fn read_entry_count(&mut self) -> Result<usize, StorageError> {
         let mut header = [0u8; Self::HEADER_SIZE];
         self.storage
             .read(STORAGE_OFFSET, &mut header)
             .map_err(|_| StorageError::ReadFailed)?;
 
         let count = u16::from_le_bytes([header[4], header[5]]) as usize;
-
         if count > MAX_ENTRIES {
-            defmt::debug!("Exceeded maximum number of entries");
             return Err(StorageError::FlashError);
         }
+        Ok(count)
+    }
 
+    /// Find a single entry by key, copying its value into the provided buffer.
+    /// Returns the number of value bytes written, or KeyNotFound.
+    /// Only uses ~572 bytes on the stack (16-byte key_buf + 512-byte value_buf + small locals).
+    fn find_entry(
+        &mut self,
+        key: &str,
+        value_out: &mut [u8; MAX_VALUE_LEN],
+    ) -> Result<usize, StorageError> {
+        let count = self.read_entry_count()?;
         let mut offset = Self::HEADER_SIZE;
 
         for _ in 0..count {
-            // Read entry header (key_len + value_len)
             let mut entry_header = [0u8; Self::ENTRY_HEADER_SIZE];
             self.storage
                 .read(STORAGE_OFFSET + offset as u32, &mut entry_header)
@@ -165,7 +173,60 @@ impl FlashStorage {
 
             offset += Self::ENTRY_HEADER_SIZE;
 
-            // Read key (must read full MAX_KEY_LEN for 4-byte alignment)
+            // Read key
+            let mut key_buf = [0u8; MAX_KEY_LEN];
+            self.storage
+                .read(STORAGE_OFFSET + offset as u32, &mut key_buf)
+                .map_err(|_| StorageError::ReadFailed)?;
+
+            let entry_key =
+                core::str::from_utf8(&key_buf[..key_len]).map_err(|_| StorageError::ReadFailed)?;
+
+            offset += MAX_KEY_LEN;
+
+            if entry_key == key {
+                // Found it — read value into caller's buffer
+                self.storage
+                    .read(STORAGE_OFFSET + offset as u32, value_out)
+                    .map_err(|_| StorageError::ReadFailed)?;
+                return Ok(value_len);
+            }
+
+            // Skip value
+            offset += MAX_VALUE_LEN;
+        }
+
+        Err(StorageError::KeyNotFound)
+    }
+
+    /// Read all entries from flash into a heap-allocated buffer.
+    /// Used only by write operations (which are infrequent — only on user config changes).
+    fn read_entries_boxed(
+        &mut self,
+    ) -> Result<
+        alloc::boxed::Box<heapless::Vec<(String<16>, heapless::Vec<u8, 512>), 50>>,
+        StorageError,
+    > {
+        let mut entries = alloc::boxed::Box::new(heapless::Vec::new());
+
+        let count = self.read_entry_count()?;
+        let mut offset = Self::HEADER_SIZE;
+
+        for _ in 0..count {
+            let mut entry_header = [0u8; Self::ENTRY_HEADER_SIZE];
+            self.storage
+                .read(STORAGE_OFFSET + offset as u32, &mut entry_header)
+                .map_err(|_| StorageError::ReadFailed)?;
+
+            let key_len = entry_header[0] as usize;
+            let value_len = u16::from_le_bytes([entry_header[1], entry_header[2]]) as usize;
+
+            if key_len > MAX_KEY_LEN || value_len > MAX_VALUE_LEN {
+                return Err(StorageError::FlashError);
+            }
+
+            offset += Self::ENTRY_HEADER_SIZE;
+
             let mut key_buf = [0u8; MAX_KEY_LEN];
             self.storage
                 .read(STORAGE_OFFSET + offset as u32, &mut key_buf)
@@ -178,7 +239,6 @@ impl FlashStorage {
 
             offset += MAX_KEY_LEN;
 
-            // Read value (must read full MAX_VALUE_LEN for 4-byte alignment)
             let mut value: heapless::Vec<u8, 512> = heapless::Vec::new();
             let mut value_buf = [0u8; MAX_VALUE_LEN];
             self.storage
@@ -272,7 +332,7 @@ impl FlashStorage {
         }
 
         defmt::info!("Writing string key '{}'", key);
-        let mut entries = self.read_entries()?;
+        let mut entries = self.read_entries_boxed()?;
 
         // Find existing entry or add new one
         let key_string: String<16> =
@@ -301,18 +361,12 @@ impl FlashStorage {
             return Err(StorageError::InvalidParameter);
         }
 
-        let entries = self.read_entries()?;
-        let key_string: String<16> =
-            String::try_from(key).map_err(|_| StorageError::InvalidParameter)?;
+        let mut value_buf = [0u8; MAX_VALUE_LEN];
+        let value_len = self.find_entry(key, &mut value_buf)?;
 
-        for (k, v) in entries.iter() {
-            if k == &key_string {
-                let value_str = core::str::from_utf8(v).map_err(|_| StorageError::ReadFailed)?;
-                return String::try_from(value_str).map_err(|_| StorageError::ValueTooLarge);
-            }
-        }
-
-        Err(StorageError::KeyNotFound)
+        let value_str =
+            core::str::from_utf8(&value_buf[..value_len]).map_err(|_| StorageError::ReadFailed)?;
+        String::try_from(value_str).map_err(|_| StorageError::ValueTooLarge)
     }
 
     /// Write a u8 value
@@ -387,7 +441,7 @@ impl FlashStorage {
             return Err(StorageError::ValueTooLarge);
         }
 
-        let mut entries = self.read_entries()?;
+        let mut entries = self.read_entries_boxed()?;
 
         let key_string: String<16> =
             String::try_from(key).map_err(|_| StorageError::InvalidParameter)?;
@@ -415,21 +469,14 @@ impl FlashStorage {
             return Err(StorageError::InvalidParameter);
         }
 
-        let entries = self.read_entries()?;
-        let key_string: String<16> =
-            String::try_from(key).map_err(|_| StorageError::InvalidParameter)?;
+        let mut value_buf = [0u8; MAX_VALUE_LEN];
+        let value_len = self.find_entry(key, &mut value_buf)?;
 
-        for (k, v) in entries.iter() {
-            if k == &key_string {
-                if v.len() > buffer.len() {
-                    return Err(StorageError::ValueTooLarge);
-                }
-                buffer[..v.len()].copy_from_slice(v);
-                return Ok(v.len());
-            }
+        if value_len > buffer.len() {
+            return Err(StorageError::ValueTooLarge);
         }
-
-        Err(StorageError::KeyNotFound)
+        buffer[..value_len].copy_from_slice(&value_buf[..value_len]);
+        Ok(value_len)
     }
 
     /// Delete a key
@@ -438,7 +485,7 @@ impl FlashStorage {
             return Err(StorageError::InvalidParameter);
         }
 
-        let mut entries = self.read_entries()?;
+        let mut entries = self.read_entries_boxed()?;
         let key_string: String<16> =
             String::try_from(key).map_err(|_| StorageError::InvalidParameter)?;
 

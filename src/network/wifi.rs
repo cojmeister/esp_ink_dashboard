@@ -12,6 +12,13 @@ use esp_wifi::wifi::{ClientConfiguration, Configuration, WifiController, WifiErr
 const MAX_RETRY_ATTEMPTS: u8 = 5;
 const INITIAL_RETRY_DELAY_MS: u64 = 1000;
 
+// Static buffers for WiFi credentials - allocated at compile time, not on heap
+// These avoid the heap allocation issues with esp-wifi's ClientConfiguration
+#[cfg(feature = "embedded")]
+static mut SSID_BUFFER: [u8; 64] = [0u8; 64];
+#[cfg(feature = "embedded")]
+static mut PASSWORD_BUFFER: [u8; 64] = [0u8; 64];
+
 /// Network errors
 #[cfg_attr(feature = "embedded", derive(Format))]
 #[derive(Debug)]
@@ -21,6 +28,7 @@ pub enum NetworkError {
     ScanFailed,
     Timeout,
     InvalidConfig,
+    OutOfMemory,
     WifiError,
 }
 
@@ -54,18 +62,63 @@ impl<'a> WiFiManager<'a> {
             return Err(NetworkError::InvalidConfig);
         }
 
+        // Use static buffers and create Strings via from_raw_parts
+        // This avoids heap allocation entirely by using compile-time allocated memory
+        // Safety:
+        // 1. SSID_BUFFER and PASSWORD_BUFFER are static, so they live forever
+        // 2. We're the only code accessing these during WiFi setup
+        // 3. We use mem::forget on the Strings to prevent deallocation of static memory
+        let (ssid, password) = unsafe {
+            // Clear and copy SSID
+            SSID_BUFFER.fill(0);
+            let ssid_bytes = config.ssid.as_bytes();
+            let ssid_len = ssid_bytes.len().min(63);
+            SSID_BUFFER[..ssid_len].copy_from_slice(&ssid_bytes[..ssid_len]);
+
+            // Clear and copy password
+            PASSWORD_BUFFER.fill(0);
+            let pass_bytes = config.password.as_bytes();
+            let pass_len = pass_bytes.len().min(63);
+            PASSWORD_BUFFER[..pass_len].copy_from_slice(&pass_bytes[..pass_len]);
+
+            info!(
+                "Using static buffers (SSID len={}, pass len={})",
+                ssid_len, pass_len
+            );
+
+            // Create Strings from raw parts pointing to static buffers
+            // capacity = 64 (buffer size), length = actual string length
+            let ssid = alloc::string::String::from_raw_parts(
+                SSID_BUFFER.as_mut_ptr(),
+                ssid_len,
+                64, // capacity matches buffer size
+            );
+
+            let password =
+                alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), pass_len, 64);
+
+            (ssid, password)
+        };
+
+        info!("Credentials created from static buffers (no heap allocation)");
+
         // Build WiFi configuration
-        // Note: ClientConfiguration uses alloc::String, so we convert from our heapless::String
+        debug!("Generating Configuration");
         let client_config = ClientConfiguration {
-            ssid: alloc::string::String::from(config.ssid.as_str()),
-            password: alloc::string::String::from(config.password.as_str()),
+            ssid,
+            password,
             ..Default::default()
         };
+        debug!("Configuration created");
 
         let wifi_config = Configuration::Client(client_config);
 
-        // Set configuration
+        // Set configuration - this copies the strings internally
         self.controller.set_configuration(&wifi_config)?;
+
+        // CRITICAL: Forget the config to prevent dropping the Strings
+        // The Strings point to static memory and must not be deallocated
+        core::mem::forget(wifi_config);
 
         // Start the controller
         debug!("Starting WiFi controller");
@@ -150,8 +203,11 @@ impl<'a> WiFiManager<'a> {
 pub struct WiFiManager;
 
 #[cfg(not(feature = "embedded"))]
+pub struct WifiController;
+
+#[cfg(not(feature = "embedded"))]
 impl WiFiManager {
-    pub fn new() -> Self {
+    pub fn new(_controller: &WifiController) -> Self {
         Self
     }
 
@@ -184,7 +240,8 @@ mod tests {
 
     #[test]
     fn test_mock_wifi_manager() {
-        let manager = WiFiManager::new();
+        let controller = WifiController;
+        let manager = WiFiManager::new(&controller);
         assert!(manager.is_connected());
     }
 }

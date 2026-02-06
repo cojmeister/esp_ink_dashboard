@@ -3,6 +3,8 @@
 pub mod config;
 pub mod nvs;
 
+use core::str::FromStr;
+
 pub use config::*;
 pub use nvs::{FlashStorage, StorageError};
 
