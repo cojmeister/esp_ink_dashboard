@@ -244,7 +244,7 @@ fn build_dhcp_response(
     response[pos + 2..pos + 6].copy_from_slice(&SERVER_IP);
     pos += 6;
 
-    // Option 6: DNS Server (point to ourselves, though we don't serve DNS)
+    // Option 6: DNS Server (point to ourselves for captive portal DNS)
     response[pos] = 6;
     response[pos + 1] = 4;
     response[pos + 2..pos + 6].copy_from_slice(&SERVER_IP);
