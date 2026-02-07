@@ -13,9 +13,12 @@ use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_ink_dashboard::network::WiFiManager;
 use esp_ink_dashboard::storage::ConfigManager;
-use esp_ink_dashboard::web::server::WebServer;
+use esp_ink_dashboard::web::server::{DisplayChannel, WebServer};
 use esp_ink_dashboard::web::ServerMode;
 use {esp_backtrace as _, esp_println as _};
+
+// Channel for web server to signal display updates
+static DISPLAY_CHANNEL: DisplayChannel = DisplayChannel::new();
 
 // Network stack imports
 use embassy_net::{
@@ -184,7 +187,11 @@ async fn main(spawner: Spawner) {
 
             // Spawn web server in Config mode
             spawner
-                .spawn(web_server_task_config(stack_ref, config_manager))
+                .spawn(web_server_task_config(
+                    stack_ref,
+                    config_manager,
+                    &DISPLAY_CHANNEL,
+                ))
                 .unwrap();
             info!("Web server task spawned (Config mode)");
         }
@@ -255,6 +262,7 @@ async fn main(spawner: Spawner) {
                     stack_ref,
                     config_manager,
                     scan_results,
+                    &DISPLAY_CHANNEL,
                 ))
                 .unwrap();
             info!("Web server task spawned (Setup mode)");
@@ -268,10 +276,27 @@ async fn main(spawner: Spawner) {
         }
     }
 
-    // Main loop - just keep alive
+    // Main loop - heartbeat + listen for display update signals from web server
     loop {
-        Timer::after(Duration::from_secs(60)).await;
-        info!("Heartbeat - system running");
+        match embassy_time::with_timeout(Duration::from_secs(60), DISPLAY_CHANNEL.receive()).await {
+            Ok(()) => {
+                info!("Config saved - updating display to Dashboard Ready");
+                {
+                    let buf = display.display_buffer_mut();
+                    let mut renderer = Renderer::new(
+                        buf,
+                        weact_studio_epd::Color::Black,
+                        weact_studio_epd::Color::White,
+                    );
+                    screens::render_dashboard_ready(&mut renderer);
+                }
+                display.update().expect("Display update failed");
+                info!("Display updated");
+            }
+            Err(_) => {
+                info!("Heartbeat - system running");
+            }
+        }
     }
 }
 
@@ -284,8 +309,9 @@ async fn net_task(mut runner: embassy_net::Runner<'static, WifiDevice<'static>>)
 async fn web_server_task_config(
     stack: &'static Stack<'static>,
     mut config_manager: ConfigManager,
+    display_channel: &'static DisplayChannel,
 ) -> ! {
-    let mut web_server = WebServer::new(&mut config_manager, ServerMode::Config);
+    let mut web_server = WebServer::new(&mut config_manager, ServerMode::Config, display_channel);
     web_server.run::<3, 1024, 1024>(stack).await
 }
 
@@ -294,8 +320,13 @@ async fn web_server_task_setup(
     stack: &'static Stack<'static>,
     mut config_manager: ConfigManager,
     scan_results: heapless::Vec<esp_ink_dashboard::network::ScannedNetwork, 20>,
+    display_channel: &'static DisplayChannel,
 ) -> ! {
-    let mut web_server = WebServer::new(&mut config_manager, ServerMode::Setup { scan_results });
+    let mut web_server = WebServer::new(
+        &mut config_manager,
+        ServerMode::Setup { scan_results },
+        display_channel,
+    );
     web_server.run::<3, 1024, 1024>(stack).await
 }
 

@@ -31,23 +31,34 @@ pub mod server {
     use super::*;
     use defmt::{error, info, warn};
     use embassy_net::{tcp::TcpSocket, Stack};
+    use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+    use embassy_sync::channel::Channel;
     use embassy_time::Duration;
     use embedded_io_async::Write;
     use heapless::String;
+
+    /// Channel type used to signal display updates from web handlers
+    pub type DisplayChannel = Channel<CriticalSectionRawMutex, (), 1>;
 
     const HTTP_BUFFER_SIZE: usize = 2048;
 
     pub struct WebServer<'a> {
         config_manager: &'a mut ConfigManager,
         mode: ServerMode,
+        display_channel: &'static DisplayChannel,
     }
 
     impl<'a> WebServer<'a> {
-        pub fn new(config_manager: &'a mut ConfigManager, mode: ServerMode) -> Self {
+        pub fn new(
+            config_manager: &'a mut ConfigManager,
+            mode: ServerMode,
+            display_channel: &'static DisplayChannel,
+        ) -> Self {
             info!("WebServer initialized");
             Self {
                 config_manager,
                 mode,
+                display_channel,
             }
         }
 
@@ -395,6 +406,7 @@ pub mod server {
                             Ok(_) => {
                                 info!("WiFi config saved: {}", ssid.as_str());
                                 let _ = self.config_manager.mark_setup_complete();
+                                self.display_channel.try_send(()).ok();
                                 self.send_success_response(
                                     socket,
                                     "WiFi configuration saved! Please reboot to apply.",
@@ -452,6 +464,7 @@ pub mod server {
                             Ok(_) => {
                                 info!("Google config saved");
                                 let _ = self.config_manager.mark_setup_complete();
+                                self.display_channel.try_send(()).ok();
                                 self.send_success_response(socket, "Google configuration saved!")
                                     .await?;
                             }
@@ -518,6 +531,7 @@ pub mod server {
                         Ok(_) => {
                             info!("Weather config saved");
                             let _ = self.config_manager.mark_setup_complete();
+                            self.display_channel.try_send(()).ok();
                             self.send_success_response(socket, "Weather configuration saved!")
                                 .await?;
                         }
@@ -584,6 +598,7 @@ pub mod server {
                     Ok(_) => {
                         info!("Schedule config saved");
                         let _ = self.config_manager.mark_setup_complete();
+                        self.display_channel.try_send(()).ok();
                         self.send_success_response(socket, "Schedule configuration saved!")
                             .await?;
                     }
@@ -642,6 +657,7 @@ pub mod server {
                     Ok(_) => {
                         info!("Commute config saved");
                         let _ = self.config_manager.mark_setup_complete();
+                        self.display_channel.try_send(()).ok();
                         self.send_success_response(socket, "Commute configuration saved!")
                             .await?;
                     }
@@ -718,6 +734,7 @@ pub mod server {
                     Ok(_) => {
                         info!("Layout config saved");
                         let _ = self.config_manager.mark_setup_complete();
+                        self.display_channel.try_send(()).ok();
                         self.send_success_response(socket, "Layout configuration saved!")
                             .await?;
                     }
