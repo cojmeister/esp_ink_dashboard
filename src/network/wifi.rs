@@ -15,7 +15,7 @@ use esp_wifi::wifi::{
 
 const MAX_RETRY_ATTEMPTS: u8 = 5;
 const INITIAL_RETRY_DELAY_MS: u64 = 1000;
-const AP_SSID: &[u8] = b"Ink-Dashboard";
+pub const AP_SSID: &[u8] = b"Ink-Dashboard";
 
 // Static buffers for WiFi credentials - allocated at compile time, not on heap
 // These avoid the heap allocation issues with esp-wifi's ClientConfiguration

@@ -11,14 +11,16 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
+use esp_ink_dashboard::network::WiFiManager;
 use esp_ink_dashboard::storage::ConfigManager;
 use esp_ink_dashboard::web::server::WebServer;
 use esp_ink_dashboard::web::ServerMode;
-use esp_ink_dashboard::network::WiFiManager;
 use {esp_backtrace as _, esp_println as _};
 
 // Network stack imports
-use embassy_net::{Config as NetConfig, Ipv4Address, Ipv4Cidr, Stack, StackResources, StaticConfigV4};
+use embassy_net::{
+    Config as NetConfig, Ipv4Address, Ipv4Cidr, Stack, StackResources, StaticConfigV4,
+};
 use esp_wifi::wifi::WifiDevice;
 use static_cell::StaticCell;
 
@@ -125,9 +127,7 @@ async fn main(spawner: Spawner) {
             });
 
             // Now start AP mode
-            wifi_manager
-                .start_ap()
-                .expect("Failed to start AP mode");
+            wifi_manager.start_ap().expect("Failed to start AP mode");
 
             info!("Scan complete, found {} networks", scan_results.len());
 
@@ -162,12 +162,19 @@ async fn main(spawner: Spawner) {
 
             // Spawn web server in Setup mode
             spawner
-                .spawn(web_server_task_setup(stack_ref, config_manager, scan_results))
+                .spawn(web_server_task_setup(
+                    stack_ref,
+                    config_manager,
+                    scan_results,
+                ))
                 .unwrap();
             info!("Web server task spawned (Setup mode)");
 
             info!("=== AP Mode Active ===");
-            info!("Connect to WiFi: ESP32-Dashboard");
+            info!(
+                "Connect to WiFi: {:?}",
+                esp_ink_dashboard::network::wifi::AP_SSID
+            );
             info!("Then visit: http://192.168.4.1");
         }
     }
@@ -199,10 +206,7 @@ async fn web_server_task_setup(
     mut config_manager: ConfigManager,
     scan_results: heapless::Vec<esp_ink_dashboard::network::ScannedNetwork, 20>,
 ) -> ! {
-    let mut web_server = WebServer::new(
-        &mut config_manager,
-        ServerMode::Setup { scan_results },
-    );
+    let mut web_server = WebServer::new(&mut config_manager, ServerMode::Setup { scan_results });
     web_server.run::<3, 1024, 1024>(stack).await
 }
 
