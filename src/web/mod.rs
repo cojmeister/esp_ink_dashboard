@@ -142,7 +142,13 @@ pub mod server {
             match &self.mode {
                 ServerMode::Setup { .. } => {
                     // Setup mode routing
-                    if request.starts_with("GET / ") || request.starts_with("GET /generate_204") || request.starts_with("GET /hotspot-detect") {
+                    if request.starts_with("GET / ")
+                        || request.starts_with("GET /generate_204")
+                        || request.starts_with("GET /hotspot-detect")
+                        || request.starts_with("GET /connecttest.txt")
+                        || request.starts_with("GET /success.txt")
+                        || request.starts_with("GET /ncsi.txt")
+                    {
                         self.handle_setup_index(socket).await?;
                     } else if request.starts_with("POST /config/wifi") {
                         self.handle_setup_wifi(socket, request).await?;
@@ -218,7 +224,11 @@ pub mod server {
                             "&#9608;&#9601;&#9601;&#9601;" // 1 bar
                         };
 
-                        let lock = if network.needs_password { "&#128274;" } else { "" };
+                        let lock = if network.needs_password {
+                            "&#128274;"
+                        } else {
+                            ""
+                        };
                         let secure = if network.needs_password { "1" } else { "0" };
 
                         // Write each network as a list item
@@ -238,9 +248,7 @@ pub mod server {
 
                     if scan_results.is_empty() {
                         socket
-                            .write_all(
-                                b"<li>No networks found. Try rescanning.</li>",
-                            )
+                            .write_all(b"<li>No networks found. Try re-scanning.</li>")
                             .await?;
                     }
                 }
@@ -336,7 +344,8 @@ pub mod server {
             &self,
             socket: &mut TcpSocket<'_>,
         ) -> Result<(), embassy_net::tcp::Error> {
-            let response = "HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\nContent-Length: 0\r\n\r\n";
+            let response =
+                "HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\nContent-Length: 0\r\n\r\n";
             socket.write_all(response.as_bytes()).await?;
             socket.flush().await?;
             Ok(())
@@ -441,11 +450,8 @@ pub mod server {
                         Ok(config) => match self.config_manager.save_google(&config) {
                             Ok(_) => {
                                 info!("Google config saved");
-                                self.send_success_response(
-                                    socket,
-                                    "Google configuration saved!",
-                                )
-                                .await?;
+                                self.send_success_response(socket, "Google configuration saved!")
+                                    .await?;
                             }
                             Err(_) => {
                                 error!("Failed to save Google config");
@@ -730,7 +736,8 @@ pub mod server {
 
             match self.config_manager.factory_reset() {
                 Ok(_) => {
-                    let html = "<html><body style='font-family:Arial;text-align:center;padding:50px'>\
+                    let html =
+                        "<html><body style='font-family:Arial;text-align:center;padding:50px'>\
                         <h1>Factory Reset Complete</h1>\
                         <p>All configuration has been erased.</p>\
                         <p>The device will reboot in 2 seconds into AP setup mode.</p>\

@@ -156,6 +156,10 @@ async fn main(spawner: Spawner) {
             spawner.spawn(dhcp_server_task(stack_ref)).unwrap();
             info!("DHCP server task spawned");
 
+            // Spawn DNS server for captive portal
+            spawner.spawn(dns_server_task(stack_ref)).unwrap();
+            info!("DNS server task spawned");
+
             // Spawn web server in Setup mode
             spawner
                 .spawn(web_server_task_setup(stack_ref, config_manager, scan_results))
@@ -205,6 +209,11 @@ async fn web_server_task_setup(
 #[embassy_executor::task]
 async fn dhcp_server_task(stack: &'static Stack<'static>) -> ! {
     esp_ink_dashboard::network::dhcp_server::dhcp_server_task(stack).await
+}
+
+#[embassy_executor::task]
+async fn dns_server_task(stack: &'static Stack<'static>) -> ! {
+    esp_ink_dashboard::network::dns_server::dns_server_task(stack).await
 }
 
 #[embassy_executor::task]
