@@ -15,12 +15,13 @@ An embedded Rust application for ESP32 that displays a personal dashboard on a W
 - **Runtime**: `no_std` embedded Rust with Embassy async executor
 - **HAL**: `esp-hal` v1.0.0-rc.0 (bare-metal, no ESP-IDF)
 - **Network**: `esp-wifi` with `embassy-net` and `smoltcp`
+- **Sync**: `embassy-sync` (MPSC channel for inter-task signaling)
 - **Display**: `weact-studio-epd` crate with `embedded-graphics`
-- **Web Server**: `picoserve` (async, embassy-compatible)
+- **Web Server**: Custom TCP-based (direct `embassy_net::tcp::TcpSocket`)
 - **OTA**: `esp-ota` or `esp-hal-ota` for firmware updates
 - **HTTP Client**: `reqwless` (no_std async HTTP)
 - **JSON**: `serde-json-core` (no_std JSON parsing)
-- **Storage**: ESP-IDF NVS APIs for tokens and settings
+- **Storage**: Custom flash key-value store via `esp-storage`
 
 ### Module Structure
 ```
@@ -30,13 +31,15 @@ src/
 ├── display/
 │   ├── mod.rs               # Display abstraction layer
 │   ├── driver.rs            # WeAct EPD driver wrapper
-│   └── renderer.rs          # Drawing utilities
+│   ├── renderer.rs          # Drawing utilities
+│   └── screens.rs           # Boot screen rendering (AP, STA setup, Dashboard Ready)
 ├── network/
 │   ├── mod.rs               # Network initialization
 │   ├── wifi.rs              # WiFi management
 │   ├── http_client.rs       # HTTP client wrapper
 │   ├── dhcp_server.rs       # DHCP server for AP mode
-│   └── dns_server.rs        # Captive portal DNS responder
+│   ├── dns_server.rs        # Captive portal DNS responder
+│   └── mdns_server.rs       # mDNS responder (ink-dashboard.local)
 ├── web/
 │   ├── mod.rs               # Web server module
 │   ├── handlers.rs          # HTTP request handlers
@@ -71,12 +74,15 @@ src/
 - **Driver**: Uses `weact-studio-epd` crate (async or blocking mode)
 - **Abstraction**: Display trait to allow future driver changes
 - **Rendering**: `embedded-graphics` for drawing primitives, text, icons
+- **Boot Screens**: `screens.rs` provides 3 render functions (AP mode, STA setup, Dashboard Ready)
+- **Display Update Channel**: `embassy_sync::channel::Channel<CriticalSectionRawMutex, (), 1>` (type alias: `DisplayChannel`) signals the main loop from the web server task after config saves, triggering an immediate display update to "Dashboard Ready"
 - **Partial Updates**: Support for partial refresh where possible
 - **Buffer Management**: Double buffering for smooth transitions
 
 ### 2. Web Configuration Interface
-- **Server**: `picoserve` running on port 80
+- **Server**: Custom TCP-based web server (direct `embassy_net::tcp::TcpSocket`)
 - **Captive Portal**: In AP mode, a DNS server on port 53 resolves all domains to `192.168.4.1`, and the web server responds to OS connectivity-check probes (iOS, Android, Windows, Firefox), causing the setup page to appear automatically when a device connects to the AP
+- **mDNS**: In STA mode, responds to `ink-dashboard.local` queries on port 5353
 - **Interface**: Plain HTML/CSS (no JavaScript frameworks)
 - **Features**:
   - WiFi credentials setup
@@ -172,6 +178,7 @@ src/
   - Sleep schedule
   - Commute settings
   - Layout preferences
+  - `setup_done` flag (u8: 0=incomplete, 1=complete — set when any config is saved via web)
 - **Namespaces**: Separate namespaces for tokens vs settings
 - **Wear Leveling**: Built-in NVS wear leveling
 
@@ -250,10 +257,18 @@ Running just `cargo test` will not work because Cargo doesn't allow overriding b
 - lib.rs uses `#![cfg_attr(not(test), no_std)]` to enable std during tests
 - Tests are located in `#[cfg(test)]` modules within the source files
 
-**Current test coverage:**
-- Text truncation logic (renderer.rs) - 5 tests
-- DateTime formatting (layout/mod.rs) - 6 tests
+**Current test coverage (55 tests):**
+- Text truncation + bitmap drawing (renderer.rs) - 10 tests
+- Boot screen rendering (screens.rs) - 3 tests
+- DateTime formatting + layout data (layout/mod.rs) - 6 tests
 - DNS response building (dns_server.rs) - 5 tests
+- mDNS response building (mdns_server.rs) - 5 tests
+- HTTP client mock (http_client.rs) - 3 tests
+- WiFi manager mock (wifi.rs) - 2 tests
+- NVS storage (nvs.rs) - 6 tests
+- Config structures (config.rs) - 6 tests
+- ConfigManager (storage/mod.rs) - 5 tests
+- Web server (web/mod.rs) - 4 tests
 - All tests run on host without requiring ESP32 hardware
 
 ### Building for ESP32
@@ -379,7 +394,7 @@ Target battery life with 2000mAh battery:
 See `Cargo.toml` for complete dependency list. Key additions:
 - `weact-studio-epd`: E-ink display driver
 - `embedded-graphics`: Drawing primitives
-- `picoserve`: Async web server
+- `embassy-sync`: Inter-task signaling (DisplayChannel for web→display updates)
 - `esp-ota`: OTA updates
 - `reqwless`: HTTP client (no_std)
 - `serde`, `serde-json-core`: JSON parsing

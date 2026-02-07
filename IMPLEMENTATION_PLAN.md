@@ -849,15 +849,115 @@ pub async fn dns_server_task(stack: &'static Stack<'static>) -> !
 - [x] Unit test: Truncated question section rejected
 - [x] Unit test: Different transaction IDs preserved
 
+#### 3.7 Boot Screen Rendering ✅
+**File**: `src/display/screens.rs` (new)
+
+**Date Completed**: 2026-02-07
+
+Extracted boot screen rendering from `main.rs` into a dedicated module with three render functions, generic over `DrawTarget<Color = C>` for testability.
+
+```rust
+pub fn render_ap_screen<D, C>(renderer: &mut Renderer<D, C>, ap_ssid: &str);
+pub fn render_sta_setup_screen<D, C>(renderer: &mut Renderer<D, C>, ip_octets: [u8; 4]);
+pub fn render_dashboard_ready<D, C>(renderer: &mut Renderer<D, C>);
+```
+
+**Implementation Details**:
+- QR code bitmaps embedded via `include_bytes!()` (150x150, 1-bit packed, 2850 bytes each)
+- `render_ap_screen`: Displays WiFi QR code + network name (uses `ap_ssid` param, fixes previous hardcoded SSID bug)
+- `render_sta_setup_screen`: Displays .local QR code + IP address for config access
+- `render_dashboard_ready`: Placeholder "Waiting for data..." screen shown after setup complete
+- Takes `ip_octets: [u8; 4]` instead of `Ipv4Address` to avoid pulling `embassy_net` into the display module
+
+**Tasks**:
+- [x] Extract render functions from main.rs
+- [x] Fix hardcoded AP SSID ("ESP32-Dashboard" → uses `wifi::AP_SSID`)
+- [x] Add `pub mod screens;` to `src/display/mod.rs`
+- [x] Unit tests with 400x300 `LargeDisplay` draw target (MockDisplay is only 64x64)
+
+**Tests**:
+- [x] Unit test: `test_render_ap_screen_does_not_panic`
+- [x] Unit test: `test_render_sta_setup_screen_does_not_panic`
+- [x] Unit test: `test_render_dashboard_ready_does_not_panic`
+
+#### 3.8 mDNS Responder ✅
+**File**: `src/network/mdns_server.rs` (new)
+
+**Date Completed**: 2026-02-07
+
+Minimal mDNS responder that answers queries for `ink-dashboard.local` with the device's IP address. Allows users to access the config page via `http://ink-dashboard.local` instead of needing to know the DHCP-assigned IP.
+
+```rust
+pub async fn mdns_server_task(stack: &'static Stack<'static>) -> !
+```
+
+**Implementation Details**:
+- Listens on UDP port 5353 (multicast)
+- Only responds to A-record queries matching `ink-dashboard` hostname
+- Ignores responses (QR bit set) to avoid loops
+- Only spawned in STA mode
+
+**Tests**:
+- [x] Unit test: Builds correct mDNS response
+- [x] Unit test: Ignores non-matching hostnames
+- [x] Unit test: Ignores response packets
+- [x] Unit test: Matches our hostname
+- [x] Unit test: Rejects too-short packets
+
+#### 3.9 Setup Complete Flag & Display Update Channel ✅
+**Files**: `src/storage/mod.rs`, `src/web/mod.rs`, `src/bin/main.rs`
+
+**Date Completed**: 2026-02-07
+
+Two related features:
+
+**Setup Complete Flag** — Explicit NVS boolean (`setup_done` key) that tracks whether the user has saved any configuration via the web interface. Replaces the previous heuristic (`load_google().is_ok() || ...`).
+
+```rust
+// ConfigManager methods
+pub fn is_setup_complete(&mut self) -> bool;       // reads "setup_done" u8
+pub fn mark_setup_complete(&mut self) -> Result<(), StorageError>;  // writes "setup_done" = 1
+```
+
+- Read once at boot to decide which screen to show
+- Set by all 6 config save handlers (wifi, google, weather, schedule, commute, layout)
+- Cleared by `factory_reset()` (which calls `storage.clear()`)
+
+**Display Update Channel** — `embassy-sync` MPSC channel (`Channel<CriticalSectionRawMutex, (), 1>`) that signals the main loop to update the display after a config save.
+
+```rust
+// Type alias exported from web::server
+pub type DisplayChannel = Channel<CriticalSectionRawMutex, (), 1>;
+```
+
+- Static channel created in `main.rs`: `static DISPLAY_CHANNEL: DisplayChannel`
+- Web server sends via `self.display_channel.try_send(()).ok()` (non-blocking)
+- Main loop uses `embassy_time::with_timeout(60s, DISPLAY_CHANNEL.receive())`:
+  - On receive: renders "Dashboard Ready" screen
+  - On timeout: logs heartbeat
+
+**Dependencies Added**: `embassy-sync = "0.6"` (optional, in `embedded` feature)
+
+**Tasks**:
+- [x] Add `is_setup_complete()` / `mark_setup_complete()` to ConfigManager
+- [x] Add `mark_setup_complete()` + channel send in all 6 config handlers
+- [x] Add `DisplayChannel` type alias and field to WebServer
+- [x] Create static channel in main.rs, pass to web server tasks
+- [x] Replace heuristic setup check with `is_setup_complete()`
+- [x] Main loop: `with_timeout` on channel receive + display update
+
 **Deliverables**:
 - ✅ Web interface accessible at http://192.168.4.1/ in AP mode
-- ✅ Web interface accessible at http://[dhcp-ip]/ in STA mode
+- ✅ Web interface accessible at http://[dhcp-ip]/ or http://ink-dashboard.local/ in STA mode
 - ✅ All configuration forms functional (6 config types + factory reset)
 - ✅ WiFi provisioning flow: AP → scan → select → save → reboot → STA
 - ✅ Captive portal popup appears automatically on iOS, Android, Windows, Firefox
 - ✅ Configs saved to NVS via web interface
 - ✅ Factory reset clears NVS and reboots into AP mode
-- ✅ 43 host tests passing
+- ✅ Boot screens: AP mode (QR + correct SSID), STA setup (QR + IP), Dashboard Ready
+- ✅ Display auto-updates to "Dashboard Ready" when any config is saved via web
+- ✅ mDNS: ink-dashboard.local resolves to device IP in STA mode
+- ✅ 55 host tests passing
 
 ---
 
@@ -1587,11 +1687,15 @@ If new firmware fails to boot:
 - ✅ AP mode WiFi provisioning (scan → select → save → reboot → STA)
 - ✅ DHCP server for AP mode (hands out 192.168.4.100 to connected clients)
 - ✅ Captive portal DNS server (resolves all domains to 192.168.4.1, triggers OS popup)
+- ✅ mDNS responder (ink-dashboard.local → device IP in STA mode)
 - ✅ All POST handlers implemented (wifi, google, weather, schedule, commute, layout, reset)
 - ✅ Setup HTML page with scanned network list, signal bars, lock icons
 - ✅ Config HTML page with all 6 config forms + factory reset
+- ✅ Boot screens with QR codes (AP, STA setup, Dashboard Ready)
+- ✅ Setup complete NVS flag + display update channel (embassy-sync)
+- ✅ Display auto-updates to "Dashboard Ready" on config save
 - ✅ Memory optimization (NVS stack fix, arena reduction, buffer tuning) — boot crash resolved
-- ✅ 43 host tests passing
+- ✅ 55 host tests passing
 
 ### Week 7-8: APIs
 - ✅ OAuth2 implementation
