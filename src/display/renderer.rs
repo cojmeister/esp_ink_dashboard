@@ -7,6 +7,7 @@ use embedded_graphics::{
     prelude::*,
     primitives::{Line, PrimitiveStyle, Rectangle},
     text::{Alignment, Baseline, Text, TextStyleBuilder},
+    Pixel,
 };
 use heapless::String;
 
@@ -112,6 +113,27 @@ where
             .draw(self.display);
     }
 
+    /// Draw a 1-bit-per-pixel packed bitmap
+    ///
+    /// Data format: MSB first, 1 = black pixel, 0 = skip (transparent).
+    /// Rows are packed to full bytes (ceil(width/8) bytes per row).
+    pub fn draw_bitmap(&mut self, x: i32, y: i32, width: u32, height: u32, data: &[u8]) {
+        let bytes_per_row = (width + 7) / 8;
+        for row in 0..height {
+            for col in 0..width {
+                let byte_idx = (row * bytes_per_row + col / 8) as usize;
+                let bit_idx = 7 - (col % 8);
+                if byte_idx < data.len() && (data[byte_idx] >> bit_idx) & 1 == 1 {
+                    let _ = Pixel(
+                        Point::new(x + col as i32, y + row as i32),
+                        self.black_color,
+                    )
+                    .draw(self.display);
+                }
+            }
+        }
+    }
+
     /// Draw a filled rectangle
     pub fn draw_rect_filled(&mut self, x: i32, y: i32, width: u32, height: u32) {
         let _ = Rectangle::new(Point::new(x, y), Size::new(width, height))
@@ -215,6 +237,72 @@ mod tests {
         // Width too small for even "..."
         let truncated = truncate_text(text, 10, FontSize::Small);
         assert_eq!(truncated.as_str(), "");
+    }
+
+    // --- draw_bitmap tests ---
+    use embedded_graphics::{mock_display::MockDisplay, pixelcolor::BinaryColor};
+
+    fn make_renderer(
+        display: &mut MockDisplay<BinaryColor>,
+    ) -> Renderer<'_, MockDisplay<BinaryColor>, BinaryColor> {
+        Renderer::new(display, BinaryColor::On, BinaryColor::Off)
+    }
+
+    #[test]
+    fn test_draw_bitmap_8x1_all_black() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let mut r = make_renderer(&mut display);
+        // 0xFF = all 8 bits set
+        r.draw_bitmap(0, 0, 8, 1, &[0xFF]);
+        for x in 0..8 {
+            assert_eq!(
+                display.get_pixel(Point::new(x, 0)),
+                Some(BinaryColor::On),
+                "pixel ({}, 0) should be black",
+                x
+            );
+        }
+    }
+
+    #[test]
+    fn test_draw_bitmap_9x1_padding() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let mut r = make_renderer(&mut display);
+        // 9 pixels wide → 2 bytes per row. First byte all black, second byte MSB set.
+        r.draw_bitmap(0, 0, 9, 1, &[0xFF, 0x80]);
+        for x in 0..9 {
+            assert_eq!(
+                display.get_pixel(Point::new(x, 0)),
+                Some(BinaryColor::On),
+                "pixel ({}, 0) should be black",
+                x
+            );
+        }
+        // Pixel 9 (index 9) is bit 6 of byte 1, which is 0 → should not be drawn
+        assert_ne!(
+            display.get_pixel(Point::new(9, 0)),
+            Some(BinaryColor::On),
+        );
+    }
+
+    #[test]
+    fn test_draw_bitmap_2x2_checkerboard() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let mut r = make_renderer(&mut display);
+        // 2 wide → 1 byte/row. Row 0: 0b10_000000 = 0x80, Row 1: 0b01_000000 = 0x40
+        r.draw_bitmap(0, 0, 2, 2, &[0x80, 0x40]);
+        assert_eq!(display.get_pixel(Point::new(0, 0)), Some(BinaryColor::On));
+        assert_ne!(display.get_pixel(Point::new(1, 0)), Some(BinaryColor::On));
+        assert_ne!(display.get_pixel(Point::new(0, 1)), Some(BinaryColor::On));
+        assert_eq!(display.get_pixel(Point::new(1, 1)), Some(BinaryColor::On));
+    }
+
+    #[test]
+    fn test_draw_bitmap_empty_data() {
+        let mut display = MockDisplay::<BinaryColor>::new();
+        let mut r = make_renderer(&mut display);
+        // Empty data should not panic
+        r.draw_bitmap(0, 0, 8, 8, &[]);
     }
 
     #[test]

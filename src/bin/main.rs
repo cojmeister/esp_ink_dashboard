@@ -24,7 +24,23 @@ use embassy_net::{
 use esp_wifi::wifi::WifiDevice;
 use static_cell::StaticCell;
 
+// Display imports
+use display_interface_spi::SPIInterface;
+use embedded_hal_bus::spi::ExclusiveDevice;
+use esp_hal::delay::Delay;
+use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig};
+use esp_hal::spi::master::{Config as SpiConfig, Spi};
+use esp_ink_dashboard::display::driver::{Display, WeActDisplay};
+use esp_ink_dashboard::display::renderer::{FontSize, Renderer, TextAlignment};
+use weact_studio_epd::graphics::DisplayRotation;
+
 extern crate alloc;
+use alloc::boxed::Box;
+
+// QR code bitmaps (150×150, 1-bit packed, 2850 bytes each)
+const AP_WIFI_QR: &[u8] = include_bytes!("../../resources/ap_wifi_qr_150.raw");
+const STA_LOCAL_QR: &[u8] = include_bytes!("../../resources/sta_local_qr_150.raw");
+const QR_SIZE: u32 = 150;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -46,6 +62,29 @@ async fn main(spawner: Spawner) {
     esp_hal_embassy::init(timer0.timer0);
 
     defmt::debug!("Embassy initialized!");
+
+    // ---- Initialize display (before WiFi to show status early) ----
+    info!("Initializing display...");
+    let spi = Spi::new(peripherals.SPI2, SpiConfig::default())
+        .expect("SPI init failed")
+        .with_sck(peripherals.GPIO18)
+        .with_mosi(peripherals.GPIO23);
+
+    let cs = Output::new(peripherals.GPIO5, Level::High, OutputConfig::default());
+    let dc = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
+    let rst = Output::new(peripherals.GPIO16, Level::High, OutputConfig::default());
+    let busy = Input::new(peripherals.GPIO4, InputConfig::default());
+    let delay = Delay::new();
+
+    let spi_device =
+        ExclusiveDevice::new_no_delay(spi, cs).expect("SPI ExclusiveDevice init failed");
+    let spi_interface = SPIInterface::new(spi_device, dc);
+
+    // Heap-allocate the display (~15KB buffer) to avoid stack overflow
+    let mut display = Box::new(WeActDisplay::new(spi_interface, busy, rst, delay));
+    display.set_rotation(DisplayRotation::Rotate0);
+    display.init().expect("Display init failed");
+    info!("Display initialized (400x300)");
 
     // Initialize WiFi and network stack
     info!("Initializing WiFi...");
@@ -96,8 +135,8 @@ async fn main(spawner: Spawner) {
             // Create network stack with DHCP
             let net_config = NetConfig::dhcpv4(Default::default());
 
-            static STA_STACK_RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
-            let stack_resources = STA_STACK_RESOURCES.init(StackResources::<3>::new());
+            static STA_STACK_RESOURCES: StaticCell<StackResources<4>> = StaticCell::new();
+            let stack_resources = STA_STACK_RESOURCES.init(StackResources::<4>::new());
 
             let (stack, runner) =
                 embassy_net::new(interfaces.sta, net_config, stack_resources, seed);
@@ -108,9 +147,96 @@ async fn main(spawner: Spawner) {
             spawner.spawn(net_task(runner)).unwrap();
             info!("Network task spawned");
 
-            // Spawn web server in Config mode
             static STA_STACK_CELL: StaticCell<Stack> = StaticCell::new();
             let stack_ref = STA_STACK_CELL.init(stack);
+
+            // Wait for DHCP before rendering (need IP for the display)
+            info!("Waiting for DHCP...");
+            loop {
+                if stack_ref.config_v4().is_some() {
+                    break;
+                }
+                Timer::after(Duration::from_millis(100)).await;
+            }
+            let ip_config = stack_ref.config_v4().unwrap();
+            let ip_addr = ip_config.address.address();
+            info!("DHCP assigned IP: {}", ip_addr);
+
+            // Determine boot state: STA complete or STA incomplete
+            let setup_complete = config_manager.load_google().is_ok()
+                || config_manager.load_weather().is_ok()
+                || config_manager.load_commute().is_ok();
+
+            // Render boot screen
+            {
+                let buf = display.display_buffer_mut();
+                let mut renderer = Renderer::new(
+                    buf,
+                    weact_studio_epd::Color::Black,
+                    weact_studio_epd::Color::White,
+                );
+                renderer.clear();
+
+                if setup_complete {
+                    // STA complete: dashboard placeholder
+                    renderer.draw_text_aligned(
+                        "Dashboard Ready",
+                        200,
+                        120,
+                        FontSize::Large,
+                        TextAlignment::Center,
+                    );
+                    renderer.draw_text_aligned(
+                        "Waiting for data...",
+                        200,
+                        150,
+                        FontSize::Medium,
+                        TextAlignment::Center,
+                    );
+                } else {
+                    // STA incomplete: show .local QR + IP
+                    renderer.draw_bitmap(125, 10, QR_SIZE, QR_SIZE, STA_LOCAL_QR);
+                    renderer.draw_text_aligned(
+                        "Setup Required",
+                        200,
+                        170,
+                        FontSize::Large,
+                        TextAlignment::Center,
+                    );
+                    renderer.draw_text_aligned(
+                        "http://ink-dashboard.local",
+                        200,
+                        195,
+                        FontSize::Medium,
+                        TextAlignment::Center,
+                    );
+                    // Format IP address
+                    let octets = ip_addr.octets();
+                    let mut ip_str = heapless::String::<32>::new();
+                    let _ = core::fmt::Write::write_fmt(
+                        &mut ip_str,
+                        format_args!(
+                            "IP: {}.{}.{}.{}",
+                            octets[0], octets[1], octets[2], octets[3]
+                        ),
+                    );
+                    renderer.draw_text_aligned(
+                        &ip_str,
+                        200,
+                        220,
+                        FontSize::Small,
+                        TextAlignment::Center,
+                    );
+                }
+            }
+            display.update().expect("Display update failed");
+            info!("Boot screen rendered");
+
+            // Spawn mDNS responder
+            spawner.spawn(mdns_server_task(stack_ref)).unwrap();
+            info!("mDNS responder task spawned");
+
+            // Spawn web server in Config mode
             spawner
                 .spawn(web_server_task_config(stack_ref, config_manager))
                 .unwrap();
@@ -119,6 +245,41 @@ async fn main(spawner: Spawner) {
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
             info!("No WiFi config found - starting AP mode for provisioning");
+
+            // Render AP mode boot screen immediately (before scanning)
+            {
+                let buf = display.display_buffer_mut();
+                let mut renderer = Renderer::new(
+                    buf,
+                    weact_studio_epd::Color::Black,
+                    weact_studio_epd::Color::White,
+                );
+                renderer.clear();
+                renderer.draw_bitmap(125, 10, QR_SIZE, QR_SIZE, AP_WIFI_QR);
+                renderer.draw_text_aligned(
+                    "Scan to connect",
+                    200,
+                    170,
+                    FontSize::Large,
+                    TextAlignment::Center,
+                );
+                renderer.draw_text_aligned(
+                    "Network: ESP32-Dashboard",
+                    200,
+                    195,
+                    FontSize::Medium,
+                    TextAlignment::Center,
+                );
+                renderer.draw_text_aligned(
+                    "Then visit: http://192.168.4.1",
+                    200,
+                    220,
+                    FontSize::Small,
+                    TextAlignment::Center,
+                );
+            }
+            display.update().expect("Display update failed");
+            info!("AP boot screen rendered");
 
             // Scan for networks first (requires temporary STA mode)
             let scan_results = wifi_manager.scan_networks().unwrap_or_else(|e| {
@@ -172,7 +333,7 @@ async fn main(spawner: Spawner) {
 
             info!("=== AP Mode Active ===");
             info!(
-                "Connect to WiFi: {:?}",
+                "Connect to WiFi: {}",
                 esp_ink_dashboard::network::wifi::AP_SSID
             );
             info!("Then visit: http://192.168.4.1");
@@ -218,6 +379,11 @@ async fn dhcp_server_task(stack: &'static Stack<'static>) -> ! {
 #[embassy_executor::task]
 async fn dns_server_task(stack: &'static Stack<'static>) -> ! {
     esp_ink_dashboard::network::dns_server::dns_server_task(stack).await
+}
+
+#[embassy_executor::task]
+async fn mdns_server_task(stack: &'static Stack<'static>) -> ! {
+    esp_ink_dashboard::network::mdns_server::mdns_server_task(stack).await
 }
 
 #[embassy_executor::task]
