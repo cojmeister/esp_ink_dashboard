@@ -342,6 +342,16 @@ impl ConfigManager {
         Ok(())
     }
 
+    /// Check if initial setup has been completed (user clicked save on any config)
+    pub fn is_setup_complete(&mut self) -> bool {
+        self.storage.read_u8("setup_done").unwrap_or(0) != 0
+    }
+
+    /// Mark initial setup as complete
+    pub fn mark_setup_complete(&mut self) -> Result<(), StorageError> {
+        self.storage.write_u8("setup_done", 1)
+    }
+
     /// Factory reset - clear all configuration
     pub fn factory_reset(&mut self) -> Result<(), StorageError> {
         #[cfg(feature = "embedded")]

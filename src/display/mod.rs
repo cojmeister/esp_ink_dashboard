@@ -3,3 +3,4 @@
 #[cfg(feature = "embedded")]
 pub mod driver;
 pub mod renderer;
+pub mod screens;

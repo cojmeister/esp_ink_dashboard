@@ -31,16 +31,12 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig};
 use esp_hal::spi::master::{Config as SpiConfig, Spi};
 use esp_ink_dashboard::display::driver::{Display, WeActDisplay};
-use esp_ink_dashboard::display::renderer::{FontSize, Renderer, TextAlignment};
+use esp_ink_dashboard::display::renderer::Renderer;
+use esp_ink_dashboard::display::screens;
 use weact_studio_epd::graphics::DisplayRotation;
 
 extern crate alloc;
 use alloc::boxed::Box;
-
-// QR code bitmaps (150×150, 1-bit packed, 2850 bytes each)
-const AP_WIFI_QR: &[u8] = include_bytes!("../../resources/ap_wifi_qr_150.raw");
-const STA_LOCAL_QR: &[u8] = include_bytes!("../../resources/sta_local_qr_150.raw");
-const QR_SIZE: u32 = 150;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -163,9 +159,7 @@ async fn main(spawner: Spawner) {
             info!("DHCP assigned IP: {}", ip_addr);
 
             // Determine boot state: STA complete or STA incomplete
-            let setup_complete = config_manager.load_google().is_ok()
-                || config_manager.load_weather().is_ok()
-                || config_manager.load_commute().is_ok();
+            let setup_complete = config_manager.is_setup_complete();
 
             // Render boot screen
             {
@@ -175,58 +169,10 @@ async fn main(spawner: Spawner) {
                     weact_studio_epd::Color::Black,
                     weact_studio_epd::Color::White,
                 );
-                renderer.clear();
-
                 if setup_complete {
-                    // STA complete: dashboard placeholder
-                    renderer.draw_text_aligned(
-                        "Dashboard Ready",
-                        200,
-                        120,
-                        FontSize::Large,
-                        TextAlignment::Center,
-                    );
-                    renderer.draw_text_aligned(
-                        "Waiting for data...",
-                        200,
-                        150,
-                        FontSize::Medium,
-                        TextAlignment::Center,
-                    );
+                    screens::render_dashboard_ready(&mut renderer);
                 } else {
-                    // STA incomplete: show .local QR + IP
-                    renderer.draw_bitmap(125, 10, QR_SIZE, QR_SIZE, STA_LOCAL_QR);
-                    renderer.draw_text_aligned(
-                        "Setup Required",
-                        200,
-                        170,
-                        FontSize::Large,
-                        TextAlignment::Center,
-                    );
-                    renderer.draw_text_aligned(
-                        "http://ink-dashboard.local",
-                        200,
-                        195,
-                        FontSize::Medium,
-                        TextAlignment::Center,
-                    );
-                    // Format IP address
-                    let octets = ip_addr.octets();
-                    let mut ip_str = heapless::String::<32>::new();
-                    let _ = core::fmt::Write::write_fmt(
-                        &mut ip_str,
-                        format_args!(
-                            "IP: {}.{}.{}.{}",
-                            octets[0], octets[1], octets[2], octets[3]
-                        ),
-                    );
-                    renderer.draw_text_aligned(
-                        &ip_str,
-                        200,
-                        220,
-                        FontSize::Small,
-                        TextAlignment::Center,
-                    );
+                    screens::render_sta_setup_screen(&mut renderer, ip_addr.octets());
                 }
             }
             display.update().expect("Display update failed");
@@ -254,28 +200,10 @@ async fn main(spawner: Spawner) {
                     weact_studio_epd::Color::Black,
                     weact_studio_epd::Color::White,
                 );
-                renderer.clear();
-                renderer.draw_bitmap(125, 10, QR_SIZE, QR_SIZE, AP_WIFI_QR);
-                renderer.draw_text_aligned(
-                    "Scan to connect",
-                    200,
-                    170,
-                    FontSize::Large,
-                    TextAlignment::Center,
-                );
-                renderer.draw_text_aligned(
-                    "Network: ESP32-Dashboard",
-                    200,
-                    195,
-                    FontSize::Medium,
-                    TextAlignment::Center,
-                );
-                renderer.draw_text_aligned(
-                    "Then visit: http://192.168.4.1",
-                    200,
-                    220,
-                    FontSize::Small,
-                    TextAlignment::Center,
+                screens::render_ap_screen(
+                    &mut renderer,
+                    core::str::from_utf8(esp_ink_dashboard::network::wifi::AP_SSID)
+                        .unwrap_or("Ink-Dashboard"),
                 );
             }
             display.update().expect("Display update failed");

@@ -394,6 +394,7 @@ pub mod server {
                         Ok(config) => match self.config_manager.save_wifi(&config) {
                             Ok(_) => {
                                 info!("WiFi config saved: {}", ssid.as_str());
+                                let _ = self.config_manager.mark_setup_complete();
                                 self.send_success_response(
                                     socket,
                                     "WiFi configuration saved! Please reboot to apply.",
@@ -450,6 +451,7 @@ pub mod server {
                         Ok(config) => match self.config_manager.save_google(&config) {
                             Ok(_) => {
                                 info!("Google config saved");
+                                let _ = self.config_manager.mark_setup_complete();
                                 self.send_success_response(socket, "Google configuration saved!")
                                     .await?;
                             }
@@ -515,6 +517,7 @@ pub mod server {
                     match self.config_manager.save_weather(&config) {
                         Ok(_) => {
                             info!("Weather config saved");
+                            let _ = self.config_manager.mark_setup_complete();
                             self.send_success_response(socket, "Weather configuration saved!")
                                 .await?;
                         }
@@ -580,6 +583,7 @@ pub mod server {
                 match self.config_manager.save_schedule(&config) {
                     Ok(_) => {
                         info!("Schedule config saved");
+                        let _ = self.config_manager.mark_setup_complete();
                         self.send_success_response(socket, "Schedule configuration saved!")
                             .await?;
                     }
@@ -637,6 +641,7 @@ pub mod server {
                 match self.config_manager.save_commute(&config) {
                     Ok(_) => {
                         info!("Commute config saved");
+                        let _ = self.config_manager.mark_setup_complete();
                         self.send_success_response(socket, "Commute configuration saved!")
                             .await?;
                     }
@@ -712,6 +717,7 @@ pub mod server {
                 match self.config_manager.save_layout(&config) {
                     Ok(_) => {
                         info!("Layout config saved");
+                        let _ = self.config_manager.mark_setup_complete();
                         self.send_success_response(socket, "Layout configuration saved!")
                             .await?;
                     }
