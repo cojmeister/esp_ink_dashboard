@@ -1,4 +1,5 @@
 use crate::storage::WiFiConfig;
+use heapless::String;
 
 #[cfg(feature = "embedded")]
 use defmt::{debug, error, info, Format};
@@ -7,7 +8,10 @@ use defmt::{debug, error, info, Format};
 use embassy_time::{Duration, Timer};
 
 #[cfg(feature = "embedded")]
-use esp_wifi::wifi::{ClientConfiguration, Configuration, WifiController, WifiError};
+use esp_wifi::wifi::{
+    AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, WifiController,
+    WifiError,
+};
 
 const MAX_RETRY_ATTEMPTS: u8 = 5;
 const INITIAL_RETRY_DELAY_MS: u64 = 1000;
@@ -30,6 +34,16 @@ pub enum NetworkError {
     InvalidConfig,
     OutOfMemory,
     WifiError,
+}
+
+/// A scanned WiFi network (lightweight representation of AccessPointInfo)
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "embedded", derive(Format))]
+pub struct ScannedNetwork {
+    pub ssid: String<32>,
+    pub signal_strength: i8,
+    pub needs_password: bool,
+    pub channel: u8,
 }
 
 #[cfg(feature = "embedded")]
@@ -162,6 +176,107 @@ impl<'a> WiFiManager<'a> {
         }
     }
 
+    /// Start WiFi in Access Point mode for provisioning
+    pub fn start_ap(&mut self) -> Result<(), NetworkError> {
+        info!("Starting AP mode: ESP32-Dashboard");
+
+        // Use static buffers for AP SSID (same pattern as STA connect)
+        let ssid = unsafe {
+            SSID_BUFFER.fill(0);
+            let ap_ssid = b"ESP32-Dashboard";
+            SSID_BUFFER[..ap_ssid.len()].copy_from_slice(ap_ssid);
+            alloc::string::String::from_raw_parts(
+                SSID_BUFFER.as_mut_ptr(),
+                ap_ssid.len(),
+                64,
+            )
+        };
+
+        // Empty password for open network
+        let password = unsafe {
+            PASSWORD_BUFFER.fill(0);
+            alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), 0, 64)
+        };
+
+        let ap_config = AccessPointConfiguration {
+            ssid,
+            ssid_hidden: false,
+            channel: 1,
+            secondary_channel: None,
+            auth_method: AuthMethod::None,
+            password,
+            max_connections: 4,
+            ..Default::default()
+        };
+
+        let wifi_config = Configuration::AccessPoint(ap_config);
+        self.controller.set_configuration(&wifi_config)?;
+
+        // CRITICAL: Forget to prevent dropping Strings backed by static buffers
+        core::mem::forget(wifi_config);
+
+        self.controller.start()?;
+        info!("AP mode started");
+        Ok(())
+    }
+
+    /// Scan for available WiFi networks
+    /// Temporarily enters STA mode to scan, then stops the controller.
+    /// Call this BEFORE start_ap() — scanning requires STA mode.
+    pub fn scan_networks(
+        &mut self,
+    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+        info!("Scanning for WiFi networks (temporary STA mode)...");
+
+        // Must be in STA mode to scan - set a dummy STA config
+        let dummy_config = Configuration::Client(ClientConfiguration::default());
+        self.controller.set_configuration(&dummy_config)?;
+        // ClientConfiguration::default() uses empty Strings which are fine to drop
+        // (they don't allocate when empty), but forget to be safe
+        core::mem::forget(dummy_config);
+
+        self.controller.start()?;
+
+        let scan_results = self.controller.scan_n(20).map_err(|e| {
+            error!("WiFi scan failed: {:?}", e);
+            NetworkError::ScanFailed
+        });
+
+        // Stop controller so start_ap() can reconfigure
+        let _ = self.controller.stop();
+
+        let scan_results = scan_results?;
+
+        let mut networks = heapless::Vec::new();
+        for ap in &scan_results {
+            let mut ssid: String<32> = String::new();
+            // Truncate SSID to fit in String<32>
+            for c in ap.ssid.chars().take(32) {
+                let _ = ssid.push(c);
+            }
+
+            // Skip hidden/empty SSIDs
+            if ssid.is_empty() {
+                continue;
+            }
+
+            let needs_password = ap.auth_method != Some(AuthMethod::None);
+
+            let _ = networks.push(ScannedNetwork {
+                ssid,
+                signal_strength: ap.signal_strength,
+                needs_password,
+                channel: ap.channel,
+            });
+        }
+
+        // Sort by signal strength (strongest first)
+        networks.sort_unstable_by(|a, b| b.signal_strength.cmp(&a.signal_strength));
+
+        info!("Found {} networks", networks.len());
+        Ok(networks)
+    }
+
     /// Disconnect from WiFi network
     pub async fn disconnect(&mut self) -> Result<(), NetworkError> {
         info!("Disconnecting from WiFi");
@@ -213,6 +328,16 @@ impl WiFiManager {
 
     pub async fn connect(&mut self, _config: &WiFiConfig) -> Result<(), NetworkError> {
         Ok(())
+    }
+
+    pub fn start_ap(&mut self) -> Result<(), NetworkError> {
+        Ok(())
+    }
+
+    pub fn scan_networks(
+        &mut self,
+    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+        Ok(heapless::Vec::new())
     }
 
     pub fn disconnect(&mut self) -> Result<(), NetworkError> {

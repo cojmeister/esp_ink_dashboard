@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32 Dashboard Setup</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; line-height: 1.6; padding: 20px; max-width: 500px; margin: 0 auto; background: #f4f4f4; }
+        header { background: #333; color: #fff; padding: 20px; border-radius: 5px; margin-bottom: 20px; text-align: center; }
+        header h1 { font-size: 22px; }
+        header p { font-size: 14px; color: #ccc; margin-top: 5px; }
+        section { background: #fff; padding: 20px; margin-bottom: 15px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        h2 { color: #333; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #007bff; padding-bottom: 5px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; }
+        input[type="password"] { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
+        button { background: #007bff; color: #fff; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; width: 100%; }
+        button:hover { background: #0056b3; }
+        .network-list { list-style: none; margin-bottom: 15px; }
+        .network-list li { padding: 10px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 5px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .network-list li:hover { background: #e8f4f8; }
+        .network-list li.selected { background: #d0e8f2; border-color: #007bff; }
+        .network-list input[type="radio"] { display: none; }
+        .signal { font-size: 12px; color: #777; }
+        .lock { font-size: 12px; margin-left: 5px; }
+        .rescan { background: #6c757d; margin-bottom: 15px; }
+        .rescan:hover { background: #545b62; }
+        #password-field { display: none; }
+        small { color: #777; font-size: 12px; display: block; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>ESP32 Dashboard Setup</h1>
+        <p>Connect your device to a WiFi network</p>
+    </header>
+
+    <section>
+        <h2>Available Networks</h2>
+        <form action="/config/wifi" method="post" id="wifi-form">
+            <ul class="network-list" id="network-list">
+                {{NETWORKS}}
+            </ul>
+
+            <div id="password-field">
+                <label>Password:
+                    <input type="password" name="password" id="wifi-password" maxlength="64" placeholder="Enter WiFi password">
+                </label>
+            </div>
+
+            <input type="hidden" name="ssid" id="selected-ssid" value="">
+
+            <button type="submit" id="connect-btn" disabled>Connect</button>
+            <small>After connecting, the device will reboot and join the selected network.</small>
+        </form>
+    </section>
+
+    <section>
+        <form action="/scan" method="post">
+            <button type="submit" class="rescan">Rescan Networks</button>
+        </form>
+    </section>
+
+    <script>
+        document.querySelectorAll('.network-list li').forEach(function(li) {
+            li.addEventListener('click', function() {
+                document.querySelectorAll('.network-list li').forEach(function(el) {
+                    el.classList.remove('selected');
+                });
+                li.classList.add('selected');
+                var radio = li.querySelector('input[type="radio"]');
+                radio.checked = true;
+                document.getElementById('selected-ssid').value = radio.value;
+                document.getElementById('connect-btn').disabled = false;
+                var needsPass = radio.getAttribute('data-secure') === '1';
+                document.getElementById('password-field').style.display = needsPass ? 'block' : 'none';
+                if (!needsPass) {
+                    document.getElementById('wifi-password').value = '';
+                }
+            });
+        });
+    </script>
+
+    <footer style="text-align: center; margin-top: 30px; color: #777; font-size: 12px;">
+        <p>ESP32 E-Ink Dashboard | WiFi Setup</p>
+    </footer>
+</body>
+</html>
