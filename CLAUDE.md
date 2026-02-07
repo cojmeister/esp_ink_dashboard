@@ -34,7 +34,9 @@ src/
 ├── network/
 │   ├── mod.rs               # Network initialization
 │   ├── wifi.rs              # WiFi management
-│   └── http_client.rs       # HTTP client wrapper
+│   ├── http_client.rs       # HTTP client wrapper
+│   ├── dhcp_server.rs       # DHCP server for AP mode
+│   └── dns_server.rs        # Captive portal DNS responder
 ├── web/
 │   ├── mod.rs               # Web server module
 │   ├── handlers.rs          # HTTP request handlers
@@ -74,6 +76,7 @@ src/
 
 ### 2. Web Configuration Interface
 - **Server**: `picoserve` running on port 80
+- **Captive Portal**: In AP mode, a DNS server on port 53 resolves all domains to `192.168.4.1`, and the web server responds to OS connectivity-check probes (iOS, Android, Windows, Firefox), causing the setup page to appear automatically when a device connects to the AP
 - **Interface**: Plain HTML/CSS (no JavaScript frameworks)
 - **Features**:
   - WiFi credentials setup
@@ -250,6 +253,7 @@ Running just `cargo test` will not work because Cargo doesn't allow overriding b
 **Current test coverage:**
 - Text truncation logic (renderer.rs) - 5 tests
 - DateTime formatting (layout/mod.rs) - 6 tests
+- DNS response building (dns_server.rs) - 5 tests
 - All tests run on host without requiring ESP32 hardware
 
 ### Building for ESP32

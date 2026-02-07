@@ -617,7 +617,7 @@ impl ConfigManager {
 ### Phase 3: Network & Web Server (Week 5-6) - COMPLETE ✅
 **Goal**: Implement WiFi management and web configuration interface
 
-**Status**: Complete. WiFi STA + AP provisioning, web server with all POST handlers, DHCP server for AP mode, network scanning, and factory reset with reboot all working.
+**Status**: Complete. WiFi STA + AP provisioning, web server with all POST handlers, DHCP server for AP mode, captive portal DNS server, network scanning, and factory reset with reboot all working.
 
 #### 3.0 Memory Optimization ✅
 **Date Completed**: 2026-02-06
@@ -804,14 +804,60 @@ Hardware init → Heap → Timers → Embassy → WiFi init → ConfigManager
 - [x] STA branch: DHCP client, STA interface, config web server
 - [x] Separate embassy tasks for each mode
 
+#### 3.6 Captive Portal DNS Server ✅
+**File**: `src/network/dns_server.rs` (new)
+
+**Date Completed**: 2026-02-07
+
+Captive portal DNS responder that answers ALL A-record queries with `192.168.4.1`. When a device connects to the ESP32-Dashboard AP, the OS sends DNS queries for connectivity-check domains. This server resolves them all to the AP IP, causing the HTTP probes to land on our web server, which triggers the captive portal popup.
+
+```rust
+pub async fn dns_server_task(stack: &'static Stack<'static>) -> !
+```
+
+**Implementation Details**:
+- Listens on UDP port 53
+- Answers every DNS query with a single A record pointing to 192.168.4.1
+- Minimal RFC 1035 response: copies header + question section, appends one answer record
+- `find_question_end()` helper parses label-encoded domain names
+- `build_dns_response()` constructs the response (name pointer 0xC00C, type A, class IN, TTL 60s)
+- 512-byte rx/tx buffers (standard DNS UDP max)
+- Only spawned in AP mode (alongside DHCP server)
+- Zero new dependencies
+
+**Web Server Changes** (`src/web/mod.rs`):
+- Extended Setup mode routing to also match OS connectivity-check probe paths:
+  - `/connecttest.txt` (Windows)
+  - `/success.txt` (Firefox)
+  - `/ncsi.txt` (Windows NCSI)
+  - `/generate_204` (Android) and `/hotspot-detect` (iOS/macOS) were already handled
+
+**Tasks**:
+- [x] Implement DNS query parsing (label-encoded domain names)
+- [x] Implement DNS response building (RFC 1035 A-record response)
+- [x] Create embassy task with UDP socket on port 53
+- [x] Spawn DNS server task in AP mode branch of main.rs
+- [x] Add Windows/Firefox captive portal detection paths to web server
+- [x] Unit tests for DNS response building (5 tests)
+- [x] Verify ESP32 build compiles
+- [x] Update DHCP server comment (no longer "don't serve DNS")
+
+**Tests**:
+- [x] Unit test: Basic DNS response (transaction ID, flags, answer IP)
+- [x] Unit test: Malformed/too-short queries rejected
+- [x] Unit test: Question section parsing (simple domain)
+- [x] Unit test: Truncated question section rejected
+- [x] Unit test: Different transaction IDs preserved
+
 **Deliverables**:
 - ✅ Web interface accessible at http://192.168.4.1/ in AP mode
 - ✅ Web interface accessible at http://[dhcp-ip]/ in STA mode
 - ✅ All configuration forms functional (6 config types + factory reset)
 - ✅ WiFi provisioning flow: AP → scan → select → save → reboot → STA
+- ✅ Captive portal popup appears automatically on iOS, Android, Windows, Firefox
 - ✅ Configs saved to NVS via web interface
 - ✅ Factory reset clears NVS and reboots into AP mode
-- ✅ 38 host tests passing
+- ✅ 43 host tests passing
 
 ---
 
@@ -1540,11 +1586,12 @@ If new firmware fails to boot:
 - ✅ Web server with all routes (custom TCP-based, ServerMode-aware)
 - ✅ AP mode WiFi provisioning (scan → select → save → reboot → STA)
 - ✅ DHCP server for AP mode (hands out 192.168.4.100 to connected clients)
+- ✅ Captive portal DNS server (resolves all domains to 192.168.4.1, triggers OS popup)
 - ✅ All POST handlers implemented (wifi, google, weather, schedule, commute, layout, reset)
 - ✅ Setup HTML page with scanned network list, signal bars, lock icons
 - ✅ Config HTML page with all 6 config forms + factory reset
 - ✅ Memory optimization (NVS stack fix, arena reduction, buffer tuning) — boot crash resolved
-- ✅ 38 host tests passing
+- ✅ 43 host tests passing
 
 ### Week 7-8: APIs
 - ✅ OAuth2 implementation
