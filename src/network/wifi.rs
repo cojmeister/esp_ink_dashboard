@@ -15,6 +15,7 @@ use esp_wifi::wifi::{
 
 const MAX_RETRY_ATTEMPTS: u8 = 5;
 const INITIAL_RETRY_DELAY_MS: u64 = 1000;
+const AP_SSID: &[u8] = b"Ink-Dashboard";
 
 // Static buffers for WiFi credentials - allocated at compile time, not on heap
 // These avoid the heap allocation issues with esp-wifi's ClientConfiguration
@@ -183,13 +184,8 @@ impl<'a> WiFiManager<'a> {
         // Use static buffers for AP SSID (same pattern as STA connect)
         let ssid = unsafe {
             SSID_BUFFER.fill(0);
-            let ap_ssid = b"ESP32-Dashboard";
-            SSID_BUFFER[..ap_ssid.len()].copy_from_slice(ap_ssid);
-            alloc::string::String::from_raw_parts(
-                SSID_BUFFER.as_mut_ptr(),
-                ap_ssid.len(),
-                64,
-            )
+            SSID_BUFFER[..AP_SSID.len()].copy_from_slice(AP_SSID);
+            alloc::string::String::from_raw_parts(SSID_BUFFER.as_mut_ptr(), AP_SSID.len(), 64)
         };
 
         // Empty password for open network
@@ -223,9 +219,7 @@ impl<'a> WiFiManager<'a> {
     /// Scan for available WiFi networks
     /// Temporarily enters STA mode to scan, then stops the controller.
     /// Call this BEFORE start_ap() — scanning requires STA mode.
-    pub fn scan_networks(
-        &mut self,
-    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+    pub fn scan_networks(&mut self) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
         info!("Scanning for WiFi networks (temporary STA mode)...");
 
         // Must be in STA mode to scan - set a dummy STA config
@@ -334,9 +328,7 @@ impl WiFiManager {
         Ok(())
     }
 
-    pub fn scan_networks(
-        &mut self,
-    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+    pub fn scan_networks(&mut self) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
         Ok(heapless::Vec::new())
     }
 
