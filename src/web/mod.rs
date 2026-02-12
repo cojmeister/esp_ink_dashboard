@@ -46,6 +46,7 @@ pub mod server {
         config_manager: &'a mut ConfigManager,
         mode: ServerMode,
         display_channel: &'static DisplayChannel,
+        stack: &'static Stack<'static>,
     }
 
     impl<'a> WebServer<'a> {
@@ -53,12 +54,14 @@ pub mod server {
             config_manager: &'a mut ConfigManager,
             mode: ServerMode,
             display_channel: &'static DisplayChannel,
+            stack: &'static Stack<'static>,
         ) -> Self {
             info!("WebServer initialized");
             Self {
                 config_manager,
                 mode,
                 display_channel,
+                stack,
             }
         }
 
@@ -191,6 +194,14 @@ pub mod server {
                         self.handle_commute_config(socket, request).await?;
                     } else if request.starts_with("POST /config/layout") {
                         self.handle_layout_config(socket, request).await?;
+                    } else if request.starts_with("POST /oauth/start") {
+                        self.handle_oauth_start(socket).await?;
+                    } else if request.starts_with("POST /oauth/complete") {
+                        self.handle_oauth_complete(socket, request).await?;
+                    } else if request.starts_with("GET /test/heap") {
+                        self.handle_test_heap(socket).await?;
+                    } else if request.starts_with("GET /test/https") {
+                        self.handle_test_https(socket).await?;
                     } else if request.starts_with("POST /reset") {
                         self.handle_reset(socket).await?;
                     } else if request.starts_with("POST /refresh") {
@@ -751,6 +762,330 @@ pub mod server {
             Ok(())
         }
 
+        // ---- OAuth handlers ----
+
+        async fn handle_oauth_start(
+            &mut self,
+            socket: &mut TcpSocket<'_>,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            info!("OAuth: starting device code flow");
+
+            // Load Google config to get client_id
+            let google_config = match self.config_manager.load_google() {
+                Ok(config) => config,
+                Err(_) => {
+                    return self
+                        .send_json_response(
+                            socket,
+                            400,
+                            r#"{"error":"Save Google credentials first"}"#,
+                        )
+                        .await;
+                }
+            };
+
+            if !google_config.has_credentials() {
+                return self
+                    .send_json_response(
+                        socket,
+                        400,
+                        r#"{"error":"Save Google credentials first"}"#,
+                    )
+                    .await;
+            }
+
+            // Build device code request body
+            let body = crate::services::oauth::build_device_code_body(
+                google_config.client_id.as_str(),
+            );
+
+            // Make HTTPS POST to Google's device code endpoint
+            let mut http_client = crate::network::HttpClient::new(self.stack);
+            let result = http_client
+                .post(
+                    crate::services::oauth::DEVICE_CODE_URL,
+                    &[("Content-Type", "application/x-www-form-urlencoded")],
+                    body.as_bytes(),
+                )
+                .await;
+
+            match result {
+                Ok(resp) => {
+                    if resp.status >= 200 && resp.status < 300 {
+                        let body_str = resp.body_as_str().unwrap_or("{}");
+                        match crate::services::oauth::parse_device_code_response(body_str) {
+                            Ok(device_resp) => {
+                                // Store device_code in NVS for the complete step
+                                let _ = self.config_manager.storage_mut().write_string(
+                                    "oauth_dc",
+                                    &device_resp.device_code,
+                                );
+
+                                // Return user_code and verification_url as JSON
+                                let mut json: String<512> = String::new();
+                                use core::fmt::Write;
+                                let _ = write!(
+                                    &mut json,
+                                    r#"{{"user_code":"{}","verification_url":"{}","expires_in":{}}}"#,
+                                    device_resp.user_code.as_str(),
+                                    device_resp.verification_url.as_str(),
+                                    device_resp.expires_in
+                                );
+                                self.send_json_response(socket, 200, json.as_str())
+                                    .await?;
+                            }
+                            Err(_) => {
+                                error!("Failed to parse device code response");
+                                self.send_json_response(
+                                    socket,
+                                    500,
+                                    r#"{"error":"Failed to parse Google response"}"#,
+                                )
+                                .await?;
+                            }
+                        }
+                    } else {
+                        let mut json: String<256> = String::new();
+                        use core::fmt::Write;
+                        let _ = write!(
+                            &mut json,
+                            r#"{{"error":"Google returned status {}"}}"#,
+                            resp.status
+                        );
+                        self.send_json_response(socket, 502, json.as_str())
+                            .await?;
+                    }
+                }
+                Err(e) => {
+                    error!("OAuth device code request failed: {:?}", e);
+                    self.send_json_response(
+                        socket,
+                        500,
+                        r#"{"error":"HTTPS request failed - check serial log"}"#,
+                    )
+                    .await?;
+                }
+            }
+
+            Ok(())
+        }
+
+        async fn handle_oauth_complete(
+            &mut self,
+            socket: &mut TcpSocket<'_>,
+            _request: &str,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            info!("OAuth: polling for token");
+
+            // Load Google config
+            let google_config = match self.config_manager.load_google() {
+                Ok(config) => config,
+                Err(_) => {
+                    return self
+                        .send_json_response(
+                            socket,
+                            400,
+                            r#"{"error":"No Google credentials saved"}"#,
+                        )
+                        .await;
+                }
+            };
+
+            // Load device_code from NVS
+            let device_code = match self
+                .config_manager
+                .storage_mut()
+                .read_string::<256>("oauth_dc")
+            {
+                Ok(dc) => dc,
+                Err(_) => {
+                    return self
+                        .send_json_response(
+                            socket,
+                            400,
+                            r#"{"error":"No pending authorization. Click Authorize first."}"#,
+                        )
+                        .await;
+                }
+            };
+
+            // Build token poll request
+            let body = crate::services::oauth::build_token_poll_body(
+                google_config.client_id.as_str(),
+                google_config.client_secret.as_str(),
+                device_code.as_str(),
+            );
+
+            // Make HTTPS POST to Google's token endpoint
+            let mut http_client = crate::network::HttpClient::new(self.stack);
+            let result = http_client
+                .post(
+                    crate::services::oauth::TOKEN_URL,
+                    &[("Content-Type", "application/x-www-form-urlencoded")],
+                    body.as_bytes(),
+                )
+                .await;
+
+            match result {
+                Ok(resp) => {
+                    let body_str = resp.body_as_str().unwrap_or("{}");
+                    match crate::services::oauth::parse_token_response(body_str) {
+                        Ok(crate::services::oauth::TokenPollResult::Success {
+                            access_token,
+                            refresh_token,
+                            expires_in,
+                        }) => {
+                            info!("OAuth: tokens received!");
+
+                            // Save tokens to Google config
+                            let mut config = google_config;
+                            if config
+                                .set_tokens(
+                                    access_token.as_str(),
+                                    Some(refresh_token.as_str()),
+                                    expires_in,
+                                    0, // TODO: use real time
+                                )
+                                .is_ok()
+                            {
+                                match self.config_manager.save_google(&config) {
+                                    Ok(_) => {
+                                        info!("OAuth tokens saved to NVS");
+                                        let _ = self.config_manager.mark_setup_complete();
+                                        self.display_channel.try_send(()).ok();
+                                        self.send_json_response(
+                                            socket,
+                                            200,
+                                            r#"{"status":"success","message":"Authorized!"}"#,
+                                        )
+                                        .await?;
+                                    }
+                                    Err(_) => {
+                                        self.send_json_response(
+                                            socket,
+                                            500,
+                                            r#"{"error":"Failed to save tokens"}"#,
+                                        )
+                                        .await?;
+                                    }
+                                }
+                            }
+                        }
+                        Ok(crate::services::oauth::TokenPollResult::Pending) => {
+                            self.send_json_response(
+                                socket,
+                                200,
+                                r#"{"status":"pending","message":"Waiting for authorization..."}"#,
+                            )
+                            .await?;
+                        }
+                        Ok(crate::services::oauth::TokenPollResult::SlowDown) => {
+                            self.send_json_response(
+                                socket,
+                                200,
+                                r#"{"status":"slow_down","message":"Please wait longer between checks"}"#,
+                            )
+                            .await?;
+                        }
+                        Ok(crate::services::oauth::TokenPollResult::AccessDenied) => {
+                            self.send_json_response(
+                                socket,
+                                200,
+                                r#"{"status":"denied","message":"Access was denied"}"#,
+                            )
+                            .await?;
+                        }
+                        Ok(crate::services::oauth::TokenPollResult::Expired) => {
+                            self.send_json_response(
+                                socket,
+                                200,
+                                r#"{"status":"expired","message":"Code expired. Click Authorize to restart."}"#,
+                            )
+                            .await?;
+                        }
+                        Ok(crate::services::oauth::TokenPollResult::Error) | Err(_) => {
+                            self.send_json_response(
+                                socket,
+                                500,
+                                r#"{"error":"Failed to parse token response"}"#,
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                Err(e) => {
+                    error!("OAuth token request failed: {:?}", e);
+                    self.send_json_response(
+                        socket,
+                        500,
+                        r#"{"error":"HTTPS request failed"}"#,
+                    )
+                    .await?;
+                }
+            }
+
+            Ok(())
+        }
+
+        // ---- Diagnostic test handlers ----
+
+        async fn handle_test_heap(
+            &self,
+            socket: &mut TcpSocket<'_>,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            info!("Test: heap stats");
+            let used = esp_alloc::HEAP.used();
+            let free = esp_alloc::HEAP.free();
+            let internal_free =
+                esp_alloc::HEAP.free_caps(esp_alloc::MemoryCapability::Internal.into());
+
+            let mut json: String<256> = String::new();
+            use core::fmt::Write;
+            let _ = write!(
+                &mut json,
+                r#"{{"used":{},"free":{},"internal_free":{}}}"#,
+                used, free, internal_free
+            );
+            self.send_json_response(socket, 200, json.as_str()).await
+        }
+
+        async fn handle_test_https(
+            &mut self,
+            socket: &mut TcpSocket<'_>,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            info!("Test: HTTPS GET to httpbin.org");
+
+            let mut http_client = crate::network::HttpClient::new(self.stack);
+            let result = http_client
+                .get("https://httpbin.org/get", &[])
+                .await;
+
+            match result {
+                Ok(resp) => {
+                    let mut json: String<512> = String::new();
+                    use core::fmt::Write;
+                    let _ = write!(
+                        &mut json,
+                        r#"{{"status":{},"body_len":{},"ok":true}}"#,
+                        resp.status,
+                        resp.body.len()
+                    );
+                    self.send_json_response(socket, 200, json.as_str()).await
+                }
+                Err(e) => {
+                    error!("HTTPS test failed: {:?}", e);
+                    self.send_json_response(
+                        socket,
+                        500,
+                        r#"{"ok":false,"error":"HTTPS request failed - check serial log"}"#,
+                    )
+                    .await
+                }
+            }
+        }
+
+        // ---- System handlers ----
+
         async fn handle_reset(
             &mut self,
             socket: &mut TcpSocket<'_>,
@@ -838,6 +1173,30 @@ pub mod server {
                 "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
                 html.len(),
                 html
+            );
+            socket.write_all(response.as_bytes()).await?;
+            socket.flush().await?;
+            Ok(())
+        }
+
+        async fn send_json_response(
+            &self,
+            socket: &mut TcpSocket<'_>,
+            status_code: u16,
+            json: &str,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            let status_text = match status_code {
+                200 => "OK",
+                400 => "Bad Request",
+                502 => "Bad Gateway",
+                _ => "Internal Server Error",
+            };
+            let response = format_no_std!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\n\r\n{}",
+                status_code,
+                status_text,
+                json.len(),
+                json
             );
             socket.write_all(response.as_bytes()).await?;
             socket.flush().await?;

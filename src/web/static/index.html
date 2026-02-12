@@ -71,7 +71,72 @@
             </label>
             <button type="submit">Save Google Settings</button>
         </form>
-        <small>Get OAuth credentials from <a href="https://console.cloud.google.com" target="_blank">Google Cloud Console</a></small>
+        <small>Get OAuth credentials from <a href="https://console.cloud.google.com" target="_blank">Google Cloud Console</a>. Use "TV and Limited Input" app type.</small>
+    </section>
+
+    <section>
+        <h2>Google Account Authorization</h2>
+        <p style="margin-bottom:15px;color:#555">After saving your Google credentials above, authorize access to your Calendar and Tasks:</p>
+        <div id="oauth-status" style="display:none;background:#e8f4f8;padding:15px;border-radius:4px;margin-bottom:15px;">
+            <p><strong>Your code:</strong> <span id="oauth-code" style="font-size:24px;font-family:monospace;color:#007bff;letter-spacing:2px"></span></p>
+            <p>Visit <a id="oauth-url" href="#" target="_blank" style="font-weight:bold"></a> and enter this code.</p>
+            <p style="font-size:12px;color:#777;margin-top:5px">Code expires in <span id="oauth-expires">30</span> minutes</p>
+        </div>
+        <div id="oauth-result" style="display:none;padding:10px;border-radius:4px;margin-bottom:15px"></div>
+        <button id="oauth-start-btn" onclick="oauthStart()">Authorize Google Account</button>
+        <button id="oauth-check-btn" onclick="oauthCheck()" style="display:none;margin-left:10px;background:#28a745">I've Authorized</button>
+        <script>
+        function oauthStart() {
+            var btn = document.getElementById('oauth-start-btn');
+            btn.disabled = true; btn.textContent = 'Requesting code...';
+            document.getElementById('oauth-result').style.display = 'none';
+            fetch('/oauth/start', {method:'POST'}).then(function(r){return r.json()}).then(function(d){
+                btn.disabled = false; btn.textContent = 'Authorize Google Account';
+                if(d.error){
+                    showResult(d.error, true);
+                } else {
+                    document.getElementById('oauth-code').textContent = d.user_code;
+                    var url = d.verification_url;
+                    document.getElementById('oauth-url').href = url;
+                    document.getElementById('oauth-url').textContent = url;
+                    document.getElementById('oauth-expires').textContent = Math.round(d.expires_in/60);
+                    document.getElementById('oauth-status').style.display = 'block';
+                    document.getElementById('oauth-check-btn').style.display = 'inline-block';
+                }
+            }).catch(function(e){
+                btn.disabled = false; btn.textContent = 'Authorize Google Account';
+                showResult('Request failed: ' + e, true);
+            });
+        }
+        function oauthCheck() {
+            var btn = document.getElementById('oauth-check-btn');
+            btn.disabled = true; btn.textContent = 'Checking...';
+            fetch('/oauth/complete', {method:'POST'}).then(function(r){return r.json()}).then(function(d){
+                btn.disabled = false; btn.textContent = "I've Authorized";
+                if(d.error){
+                    showResult(d.error, true);
+                } else if(d.status === 'success'){
+                    showResult(d.message, false);
+                    document.getElementById('oauth-status').style.display = 'none';
+                    document.getElementById('oauth-check-btn').style.display = 'none';
+                } else if(d.status === 'pending'){
+                    showResult(d.message + ' Try again in a few seconds.', true);
+                } else {
+                    showResult(d.message || 'Unknown status', true);
+                }
+            }).catch(function(e){
+                btn.disabled = false; btn.textContent = "I've Authorized";
+                showResult('Request failed: ' + e, true);
+            });
+        }
+        function showResult(msg, isError) {
+            var el = document.getElementById('oauth-result');
+            el.style.display = 'block';
+            el.style.background = isError ? '#fff5f5' : '#f0fff0';
+            el.style.borderLeft = '4px solid ' + (isError ? '#dc3545' : '#28a745');
+            el.textContent = msg;
+        }
+        </script>
     </section>
 
     <section>

@@ -47,7 +47,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_hal_embassy::main]
 async fn main(spawner: Spawner) {
-    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::_80MHz);
     let peripherals = esp_hal::init(config);
 
     // Use 72KB in main DRAM + 64KB in dram2_seg for larger heap
@@ -311,7 +311,8 @@ async fn web_server_task_config(
     mut config_manager: ConfigManager,
     display_channel: &'static DisplayChannel,
 ) -> ! {
-    let mut web_server = WebServer::new(&mut config_manager, ServerMode::Config, display_channel);
+    let mut web_server =
+        WebServer::new(&mut config_manager, ServerMode::Config, display_channel, stack);
     web_server.run::<3, 1024, 1024>(stack).await
 }
 
@@ -326,6 +327,7 @@ async fn web_server_task_setup(
         &mut config_manager,
         ServerMode::Setup { scan_results },
         display_channel,
+        stack,
     );
     web_server.run::<3, 1024, 1024>(stack).await
 }

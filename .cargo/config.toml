@@ -9,8 +9,8 @@ DEFMT_LOG="info"
 # Reduce esp-wifi buffer sizes to free up heap for application use
 # These dramatically reduce heap consumption (~40KB savings)
 ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM="3"    # Default: 10
-ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM="6"   # Default: 32
-ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM="6"   # Default: 32
+ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM="16"  # Default: 32
+ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM="16"  # Default: 32
 ESP_WIFI_CONFIG_RX_BA_WIN="3"            # Default: 6
 
 [alias]

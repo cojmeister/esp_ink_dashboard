@@ -342,6 +342,11 @@ impl ConfigManager {
         Ok(())
     }
 
+    /// Get mutable reference to the underlying storage (for direct key access)
+    pub fn storage_mut(&mut self) -> &mut FlashStorage {
+        &mut self.storage
+    }
+
     /// Check if initial setup has been completed (user clicked save on any config)
     pub fn is_setup_complete(&mut self) -> bool {
         self.storage.read_u8("setup_done").unwrap_or(0) != 0
