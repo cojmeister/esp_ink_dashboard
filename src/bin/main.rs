@@ -123,15 +123,33 @@ async fn main(spawner: Spawner) {
             // ---- STA MODE: WiFi config found ----
             info!("Found saved WiFi config, entering STA mode...");
 
-            match wifi_manager.connect(&wifi_config).await {
-                Ok(_) => {
-                    info!("WiFi connected successfully!");
+            if let Err(e) = wifi_manager.connect(&wifi_config).await {
+                info!("Failed to connect to WiFi: {:?}", e);
+
+                // Show connection failed screen
+                {
+                    let buf = display.display_buffer_mut();
+                    let mut renderer = Renderer::new(
+                        buf,
+                        weact_studio_epd::Color::Black,
+                        weact_studio_epd::Color::White,
+                    );
+                    screens::render_connection_failed_screen(
+                        &mut renderer,
+                        wifi_config.ssid.as_str(),
+                    );
                 }
-                Err(e) => {
-                    info!("Failed to connect to WiFi: {:?}", e);
-                    info!("Continuing with web server for reconfiguration...");
-                }
+                display.update().expect("Display update failed");
+
+                // Clear WiFi config so next boot enters AP mode
+                let _ = config_manager.clear_wifi();
+
+                // Give user time to read the screen, then reboot
+                Timer::after(Duration::from_secs(3)).await;
+                info!("Rebooting into AP mode after connection failure...");
+                esp_hal::system::software_reset();
             }
+            info!("WiFi connected successfully!");
 
             // Create network stack with DHCP
             let net_config = NetConfig::dhcpv4(Default::default());
@@ -151,14 +169,38 @@ async fn main(spawner: Spawner) {
             static STA_STACK_CELL: StaticCell<Stack> = StaticCell::new();
             let stack_ref = STA_STACK_CELL.init(stack);
 
-            // Wait for DHCP before rendering (need IP for the display)
+            // Wait for DHCP with 30-second timeout as safety net
             info!("Waiting for DHCP...");
-            loop {
-                if stack_ref.config_v4().is_some() {
-                    break;
+            let dhcp_result = embassy_time::with_timeout(Duration::from_secs(30), async {
+                loop {
+                    if stack_ref.config_v4().is_some() {
+                        return;
+                    }
+                    Timer::after(Duration::from_millis(100)).await;
                 }
-                Timer::after(Duration::from_millis(100)).await;
+            })
+            .await;
+
+            if dhcp_result.is_err() {
+                info!("DHCP timeout - clearing WiFi config and rebooting...");
+                {
+                    let buf = display.display_buffer_mut();
+                    let mut renderer = Renderer::new(
+                        buf,
+                        weact_studio_epd::Color::Black,
+                        weact_studio_epd::Color::White,
+                    );
+                    screens::render_connection_failed_screen(
+                        &mut renderer,
+                        wifi_config.ssid.as_str(),
+                    );
+                }
+                display.update().expect("Display update failed");
+                let _ = config_manager.clear_wifi();
+                Timer::after(Duration::from_secs(3)).await;
+                esp_hal::system::software_reset();
             }
+
             let ip_config = stack_ref.config_v4().unwrap();
             let ip_addr = ip_config.address.address();
             info!("DHCP assigned IP: {}", ip_addr);
@@ -218,16 +260,11 @@ async fn main(spawner: Spawner) {
             display.update().expect("Display update failed");
             info!("AP boot screen rendered");
 
-            // Scan for networks first (requires temporary STA mode)
-            let scan_results = wifi_manager.scan_networks().unwrap_or_else(|e| {
-                defmt::warn!("WiFi scan failed: {:?}, continuing without scan results", e);
-                heapless::Vec::new()
-            });
-
-            // Now start AP mode
-            wifi_manager.start_ap().expect("Failed to start AP mode");
-
-            info!("Scan complete, found {} networks", scan_results.len());
+            // Use Mixed AP+STA mode: AP beacons transmit while STA scans
+            let scan_results = wifi_manager
+                .start_ap_and_scan()
+                .await
+                .expect("Failed to start AP mode");
 
             // Create network stack with static IP for AP mode
             let net_config = NetConfig::ipv4_static(StaticConfigV4 {
@@ -236,8 +273,8 @@ async fn main(spawner: Spawner) {
                 dns_servers: heapless::Vec::new(),
             });
 
-            static AP_STACK_RESOURCES: StaticCell<StackResources<5>> = StaticCell::new();
-            let stack_resources = AP_STACK_RESOURCES.init(StackResources::<5>::new());
+            static AP_STACK_RESOURCES: StaticCell<StackResources<8>> = StaticCell::new();
+            let stack_resources = AP_STACK_RESOURCES.init(StackResources::<8>::new());
 
             let (stack, runner) =
                 embassy_net::new(interfaces.ap, net_config, stack_resources, seed);

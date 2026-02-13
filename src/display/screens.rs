@@ -72,6 +72,34 @@ where
     renderer.draw_text_aligned(&ip_str, 200, 220, FontSize::Small, TextAlignment::Center);
 }
 
+/// Render the connection-failed screen: SSID that failed + reboot notice
+pub fn render_connection_failed_screen<D, C>(renderer: &mut Renderer<D, C>, ssid: &str)
+where
+    D: DrawTarget<Color = C>,
+    C: PixelColor,
+{
+    renderer.clear();
+    renderer.draw_text_aligned(
+        "Connection Failed",
+        200,
+        100,
+        FontSize::Large,
+        TextAlignment::Center,
+    );
+
+    let mut line = heapless::String::<64>::new();
+    let _ = core::fmt::Write::write_fmt(&mut line, format_args!("Could not connect to: {}", ssid));
+    renderer.draw_text_aligned(&line, 200, 140, FontSize::Medium, TextAlignment::Center);
+
+    renderer.draw_text_aligned(
+        "Rebooting to setup...",
+        200,
+        175,
+        FontSize::Small,
+        TextAlignment::Center,
+    );
+}
+
 /// Render the dashboard-ready placeholder screen
 pub fn render_dashboard_ready<D, C>(renderer: &mut Renderer<D, C>)
 where
@@ -137,6 +165,13 @@ mod tests {
         let mut display = LargeDisplay;
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         render_sta_setup_screen(&mut renderer, [192, 168, 1, 100]);
+    }
+
+    #[test]
+    fn test_render_connection_failed_screen_does_not_panic() {
+        let mut display = LargeDisplay;
+        let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
+        render_connection_failed_screen(&mut renderer, "MyNetwork");
     }
 
     #[test]

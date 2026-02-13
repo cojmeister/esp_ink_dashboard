@@ -357,6 +357,14 @@ impl ConfigManager {
         self.storage.write_u8("setup_done", 1)
     }
 
+    /// Clear WiFi credentials from storage (for bad-password fallback)
+    pub fn clear_wifi(&mut self) -> Result<(), StorageError> {
+        let _ = self.storage.delete("wifi_ssid");
+        let _ = self.storage.delete("wifi_pass");
+        self.wifi_cache = None;
+        Ok(())
+    }
+
     /// Factory reset - clear all configuration
     pub fn factory_reset(&mut self) -> Result<(), StorageError> {
         #[cfg(feature = "embedded")]

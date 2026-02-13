@@ -270,7 +270,7 @@ pub mod server {
 
                     if scan_results.is_empty() {
                         socket
-                            .write_all(b"<li>No networks found. Try re-scanning.</li>")
+                            .write_all(b"<li>No networks found. Enter your network name below.</li>")
                             .await?;
                     }
                 }

@@ -216,6 +216,93 @@ impl<'a> WiFiManager<'a> {
         Ok(())
     }
 
+    /// Scan for networks then start AP mode.
+    ///
+    /// Sequential: STA start_async → scan_n_async → stop_async → AP start.
+    /// `stop_async()` waits for `StaStop` event, ensuring clean state before
+    /// AP reconfiguration (the sync `stop()` didn't wait, corrupting AP start).
+    /// If scanning fails, still starts AP and returns empty vec.
+    pub async fn start_ap_and_scan(
+        &mut self,
+    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+        // Phase 1: STA scan
+        info!("Phase 1: STA scan...");
+        let dummy_config = Configuration::Client(ClientConfiguration::default());
+        self.controller.set_configuration(&dummy_config)?;
+        core::mem::forget(dummy_config);
+
+        self.controller.start_async().await?; // waits for StaStart
+
+        let scan_results = match self.controller.scan_n_async(20).await {
+            Ok(results) => Some(results),
+            Err(e) => {
+                error!("WiFi scan failed: {:?}", e);
+                None
+            }
+        };
+
+        self.controller.stop_async().await?; // waits for StaStop — THE FIX
+
+        // Phase 2: Start AP (same as start_ap)
+        info!("Phase 2: Starting AP...");
+        let ap_ssid = unsafe {
+            SSID_BUFFER.fill(0);
+            SSID_BUFFER[..AP_SSID.len()].copy_from_slice(AP_SSID);
+            alloc::string::String::from_raw_parts(SSID_BUFFER.as_mut_ptr(), AP_SSID.len(), 64)
+        };
+        let ap_password = unsafe {
+            PASSWORD_BUFFER.fill(0);
+            alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), 0, 64)
+        };
+
+        let ap_config = AccessPointConfiguration {
+            ssid: ap_ssid,
+            ssid_hidden: false,
+            channel: 1,
+            secondary_channel: None,
+            auth_method: AuthMethod::None,
+            password: ap_password,
+            max_connections: 4,
+            ..Default::default()
+        };
+
+        let wifi_config = Configuration::AccessPoint(ap_config);
+        self.controller.set_configuration(&wifi_config)?;
+        core::mem::forget(wifi_config);
+
+        self.controller.start()?;
+        info!("AP mode started");
+
+        // Convert scan results
+        let mut networks = heapless::Vec::new();
+        if let Some(ref results) = scan_results {
+            for ap in results {
+                let mut ssid: String<32> = String::new();
+                for c in ap.ssid.chars().take(32) {
+                    let _ = ssid.push(c);
+                }
+
+                if ssid.is_empty() {
+                    continue;
+                }
+
+                let needs_password = ap.auth_method != Some(AuthMethod::None);
+
+                let _ = networks.push(ScannedNetwork {
+                    ssid,
+                    signal_strength: ap.signal_strength,
+                    needs_password,
+                    channel: ap.channel,
+                });
+            }
+
+            networks.sort_unstable_by(|a, b| b.signal_strength.cmp(&a.signal_strength));
+        }
+
+        info!("AP active, found {} networks", networks.len());
+        Ok(networks)
+    }
+
     /// Scan for available WiFi networks
     /// Temporarily enters STA mode to scan, then stops the controller.
     /// Call this BEFORE start_ap() — scanning requires STA mode.
@@ -326,6 +413,12 @@ impl WiFiManager {
 
     pub fn start_ap(&mut self) -> Result<(), NetworkError> {
         Ok(())
+    }
+
+    pub async fn start_ap_and_scan(
+        &mut self,
+    ) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {
+        Ok(heapless::Vec::new())
     }
 
     pub fn scan_networks(&mut self) -> Result<heapless::Vec<ScannedNetwork, 20>, NetworkError> {

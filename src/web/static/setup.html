@@ -42,6 +42,12 @@
                 {{NETWORKS}}
             </ul>
 
+            <div style="margin-bottom:15px;">
+                <label>Network name (SSID):
+                    <input type="text" id="manual-ssid" maxlength="32" placeholder="Enter WiFi network name" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:4px;font-size:14px;">
+                </label>
+            </div>
+
             <div id="password-field">
                 <label>Password:
                     <input type="password" name="password" id="wifi-password" maxlength="64" placeholder="Enter WiFi password">
@@ -62,6 +68,27 @@
     </section>
 
     <script>
+        var manualInput = document.getElementById('manual-ssid');
+        var ssidHidden = document.getElementById('selected-ssid');
+        var connectBtn = document.getElementById('connect-btn');
+        var passField = document.getElementById('password-field');
+
+        // Manual SSID text input
+        manualInput.addEventListener('input', function() {
+            var val = manualInput.value.trim();
+            ssidHidden.value = val;
+            connectBtn.disabled = val.length === 0;
+            // Always show password field for manual entry
+            passField.style.display = val.length > 0 ? 'block' : 'none';
+            // Deselect any radio
+            document.querySelectorAll('.network-list li').forEach(function(el) {
+                el.classList.remove('selected');
+                var r = el.querySelector('input[type="radio"]');
+                if (r) r.checked = false;
+            });
+        });
+
+        // Scanned network list click
         document.querySelectorAll('.network-list li').forEach(function(li) {
             li.addEventListener('click', function() {
                 document.querySelectorAll('.network-list li').forEach(function(el) {
@@ -69,11 +96,13 @@
                 });
                 li.classList.add('selected');
                 var radio = li.querySelector('input[type="radio"]');
+                if (!radio) return;
                 radio.checked = true;
-                document.getElementById('selected-ssid').value = radio.value;
-                document.getElementById('connect-btn').disabled = false;
+                ssidHidden.value = radio.value;
+                manualInput.value = radio.value;
+                connectBtn.disabled = false;
                 var needsPass = radio.getAttribute('data-secure') === '1';
-                document.getElementById('password-field').style.display = needsPass ? 'block' : 'none';
+                passField.style.display = needsPass ? 'block' : 'none';
                 if (!needsPass) {
                     document.getElementById('wifi-password').value = '';
                 }
