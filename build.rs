@@ -22,7 +22,7 @@ fn linker_be_nice() {
             "undefined-symbol" => match what.as_str() {
                 "_defmt_timestamp" => {
                     eprintln!();
-                    eprintln!("💡 `defmt` not found - make sure `defmt.x` is added as a linker script and you have included `use defmt_rtt as _;`");
+                    eprintln!("💡 `defmt` not found - make sure `defmt.x` is added as a linker script and you have included `use esp_println as _;`");
                     eprintln!();
                 }
                 "_stack_start" => {
@@ -53,8 +53,12 @@ fn linker_be_nice() {
         std::process::exit(0);
     }
 
-    println!(
-        "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
-        std::env::current_exe().unwrap().display()
-    );
+    // --error-handling-script is a GNU ld feature, not supported by rust-lld (RISC-V targets)
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if target.starts_with("xtensa") {
+        println!(
+            "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
+            std::env::current_exe().unwrap().display()
+        );
+    }
 }

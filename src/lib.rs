@@ -1,5 +1,5 @@
 #![cfg_attr(not(test), no_std)]
-#![cfg_attr(all(not(test), target_arch = "xtensa"), no_main)]
+#![cfg_attr(all(not(test), target_arch = "riscv32"), no_main)]
 
 #[cfg(all(not(test), feature = "embedded"))]
 extern crate alloc;

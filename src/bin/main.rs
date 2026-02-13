@@ -15,7 +15,7 @@ use esp_ink_dashboard::network::WiFiManager;
 use esp_ink_dashboard::storage::ConfigManager;
 use esp_ink_dashboard::web::server::{DisplayChannel, WebServer};
 use esp_ink_dashboard::web::ServerMode;
-use {esp_backtrace as _, esp_println as _};
+use {esp_println as _, esp_backtrace as _};
 
 // Channel for web server to signal display updates
 static DISPLAY_CHANNEL: DisplayChannel = DisplayChannel::new();
@@ -47,14 +47,14 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_hal_embassy::main]
 async fn main(spawner: Spawner) {
-    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::_80MHz);
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::_160MHz);
     let peripherals = esp_hal::init(config);
 
-    // Use 72KB in main DRAM + 64KB in dram2_seg for larger heap
-    // This avoids linker errors while providing more memory
-    esp_alloc::heap_allocator!(size: 72 * 1024);
-    // Add dram2 segment (otherwise unused) - this provides ~64KB extra
-    esp_alloc::heap_allocator!(#[link_section = ".dram2_uninit"] size: 64 * 1024);
+    // ESP32-C6 has ~512KB unified HP-SRAM (no split dram2_seg like ESP32)
+    // 240KB heap (WiFi ~70KB + TLS ~31KB + display ~15KB + headroom);
+    // remaining RAM goes to the main thread stack (~63KB with header_buf on heap),
+    // enough for TLS P-256 ECDHE crypto (deeply nested).
+    esp_alloc::heap_allocator!(size: 240 * 1024);
 
     let timer0 = TimerGroup::new(peripherals.TIMG1);
     let timer1 = TimerGroup::new(peripherals.TIMG0);
@@ -64,15 +64,17 @@ async fn main(spawner: Spawner) {
 
     // ---- Initialize display (before WiFi to show status early) ----
     info!("Initializing display...");
+    // ESP32-C6 Super Mini (QSZNTEC) pin assignments for e-ink display
+    // Using safe GPIOs that avoid strapping (4,5,8,9,15), USB (12,13), flash (18,19), JTAG (6,7)
     let spi = Spi::new(peripherals.SPI2, SpiConfig::default())
         .expect("SPI init failed")
-        .with_sck(peripherals.GPIO18)
+        .with_sck(peripherals.GPIO22)
         .with_mosi(peripherals.GPIO23);
 
-    let cs = Output::new(peripherals.GPIO5, Level::High, OutputConfig::default());
-    let dc = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
-    let rst = Output::new(peripherals.GPIO16, Level::High, OutputConfig::default());
-    let busy = Input::new(peripherals.GPIO4, InputConfig::default());
+    let cs = Output::new(peripherals.GPIO20, Level::High, OutputConfig::default());
+    let dc = Output::new(peripherals.GPIO21, Level::Low, OutputConfig::default());
+    let rst = Output::new(peripherals.GPIO3, Level::High, OutputConfig::default());
+    let busy = Input::new(peripherals.GPIO2, InputConfig::default());
     let delay = Delay::new();
 
     let spi_device =
@@ -134,8 +136,8 @@ async fn main(spawner: Spawner) {
             // Create network stack with DHCP
             let net_config = NetConfig::dhcpv4(Default::default());
 
-            static STA_STACK_RESOURCES: StaticCell<StackResources<4>> = StaticCell::new();
-            let stack_resources = STA_STACK_RESOURCES.init(StackResources::<4>::new());
+            static STA_STACK_RESOURCES: StaticCell<StackResources<8>> = StaticCell::new();
+            let stack_resources = STA_STACK_RESOURCES.init(StackResources::<8>::new());
 
             let (stack, runner) =
                 embassy_net::new(interfaces.sta, net_config, stack_resources, seed);
@@ -234,8 +236,8 @@ async fn main(spawner: Spawner) {
                 dns_servers: heapless::Vec::new(),
             });
 
-            static AP_STACK_RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
-            let stack_resources = AP_STACK_RESOURCES.init(StackResources::<3>::new());
+            static AP_STACK_RESOURCES: StaticCell<StackResources<5>> = StaticCell::new();
+            let stack_resources = AP_STACK_RESOURCES.init(StackResources::<5>::new());
 
             let (stack, runner) =
                 embassy_net::new(interfaces.ap, net_config, stack_resources, seed);
@@ -311,8 +313,12 @@ async fn web_server_task_config(
     mut config_manager: ConfigManager,
     display_channel: &'static DisplayChannel,
 ) -> ! {
-    let mut web_server =
-        WebServer::new(&mut config_manager, ServerMode::Config, display_channel, stack);
+    let mut web_server = WebServer::new(
+        &mut config_manager,
+        ServerMode::Config,
+        display_channel,
+        stack,
+    );
     web_server.run::<3, 1024, 1024>(stack).await
 }
 

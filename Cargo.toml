@@ -11,8 +11,8 @@ test = false
 
 [dependencies]
 defmt                  = { version = "1.0.1", optional = true }
-esp-bootloader-esp-idf = { version = "0.2.0", features = ["esp32"], optional = true }
-esp-hal                = { version = "=1.0.0-rc.0", features = ["defmt", "esp32", "unstable"], optional = true }
+esp-bootloader-esp-idf = { version = "0.2.0", features = ["esp32c6"], optional = true }
+esp-hal                = { version = "=1.0.0-rc.0", features = ["defmt", "esp32c6", "unstable"], optional = true }
 
 embassy-net = { version = "0.6.0", features = [
   "defmt",
@@ -28,11 +28,11 @@ embedded-io-async = { version = "0.6.1", features = ["defmt-03"], optional = tru
 esp-alloc = { version = "0.8.0", features = ["defmt"], optional = true }
 esp-backtrace = { version = "0.17.0", features = [
   "defmt",
-  "esp32",
+  "esp32c6",
   "exception-handler",
   "panic-handler",
 ], optional = true }
-esp-println = { version = "0.15.0", features = ["defmt-espflash", "esp32"], optional = true }
+esp-println = { version = "0.15.0", features = ["auto", "defmt-espflash", "esp32c6"], optional = true }
 # for more networking protocol support see https://crates.io/crates/edge-net
 critical-section = "1.2.0"
 embassy-executor = { version = "0.7.0", features = [
@@ -41,12 +41,12 @@ embassy-executor = { version = "0.7.0", features = [
 ], optional = true }
 embassy-sync = { version = "0.6", optional = true }
 embassy-time = { version = "0.4.0", features = ["defmt"], optional = true }
-esp-hal-embassy = { version = "0.9.0", features = ["defmt", "esp32"], optional = true }
+esp-hal-embassy = { version = "0.9.0", features = ["defmt", "esp32c6"], optional = true }
 esp-wifi = { version = "0.15.0", features = [
   "builtin-scheduler",
   "defmt",
   "esp-alloc",
-  "esp32",
+  "esp32c6",
   "smoltcp",
   "wifi",
 ], optional = true }
@@ -76,7 +76,7 @@ embedded-hal-async = { version = "1.0", optional = true }
 heapless = "0.8"
 
 # Storage
-esp-storage = { version = "0.7", features = ["esp32"], optional = true }
+esp-storage = { version = "0.7", features = ["esp32c6"], optional = true }
 embedded-storage = { version = "0.3", optional = true }
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
 serde-json-core = { version = "0.6", optional = true }
@@ -128,6 +128,11 @@ embedded = [
 # Rust debug is too slow.
 # For debug builds always builds with some optimization
 opt-level = "s"
+
+[profile.dev-debug]
+inherits = "dev"
+opt-level = 1
+debug = 2
 
 [profile.release]
 codegen-units    = 1     # LLVM can perform better optimizations using a single thread

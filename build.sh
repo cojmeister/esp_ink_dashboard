@@ -1,8 +1,8 @@
 #!/bin/bash
-# Build script for ESP32 embedded target
+# Build script for ESP32-C6 embedded target
 
 set -e
 
-echo "Building for ESP32 target..."
-cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core "$@"
+echo "Building for ESP32-C6 target..."
+cargo build --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core "$@"
 echo "Build complete!"

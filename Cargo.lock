@@ -903,7 +903,6 @@ dependencies = [
  "esp-config",
  "esp-println",
  "heapless 0.8.0",
- "semihosting",
 ]
 
 [[package]]
@@ -1016,6 +1015,7 @@ checksum = "fbece384edaf0d1eabfa45afa96d910634d4158638ef983b2d419a8dec832246"
 dependencies = [
  "document-features",
  "litrs 0.4.2",
+ "object",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -1128,7 +1128,6 @@ dependencies = [
  "portable_atomic_enum",
  "rand_core 0.9.3",
  "smoltcp",
- "xtensa-lx-rt",
 ]
 
 [[package]]
@@ -1710,6 +1709,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.36.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62948e14d923ea95ea2c7c86c71013138b66525b86bdc08d2dcc262bdb497b87"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2038,12 +2046,6 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
-
-[[package]]
-name = "semihosting"
-version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3e1c7d2b77d80283c750a39c52f1ab4d17234e8f30bca43550f5b2375f41d5f"
 
 [[package]]
 name = "semver"

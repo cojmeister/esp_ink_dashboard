@@ -80,93 +80,87 @@ impl HttpClient {
 
         defmt::info!("HTTP request: {}", url);
 
-        let stats = esp_alloc::HEAP.stats();
-        defmt::info!("Heap before TLS alloc: {}", stats);
+        let free_heap = esp_alloc::HEAP.free();
+        defmt::info!("Heap before TLS alloc: {} bytes free", free_heap);
 
-        // Heap-allocate TLS buffers — 6KB rx is enough for Google's TLS 1.3
-        // cert records (~4-5KB). 16KB was eating too much main DRAM, leaving
-        // only ~6KB free and crashing the WiFi blob's beacon parser.
-        let mut tls_rx = vec![0u8; 6144].into_boxed_slice();
+        if free_heap < 40_000 {
+            defmt::error!("Insufficient heap for TLS: {} bytes free", free_heap);
+            return Err(NetworkError::OutOfMemory);
+        }
+
+        // Heap-allocate TLS buffers — 16640 RX is the full TLS record size
+        // that embedded-tls expects; 4096 TX handles handshake messages.
+        let mut tls_rx = vec![0u8; 16640].into_boxed_slice();
         let mut tls_tx = vec![0u8; 4096].into_boxed_slice();
+        let tcp_state = Box::new(embassy_net::tcp::client::TcpClientState::<1, 4096, 4096>::new());
 
-        // Heap-allocate TcpClientState (~8KB)
-        let tcp_state =
-            Box::new(embassy_net::tcp::client::TcpClientState::<1, 4096, 4096>::new());
-
-        let stats = esp_alloc::HEAP.stats();
-        defmt::info!("Heap after TLS alloc: {}", stats);
+        let free_after = esp_alloc::HEAP.free();
+        defmt::info!("Heap after TLS alloc: {} bytes free", free_after);
 
         let seed = embassy_time::Instant::now().as_ticks();
 
-        let tls_config =
-            TlsConfig::new(seed, &mut *tls_rx, &mut *tls_tx, TlsVerify::None);
+        let tls_config = TlsConfig::new(seed, &mut *tls_rx, &mut *tls_tx, TlsVerify::None);
 
-        let tcp_client =
-            embassy_net::tcp::client::TcpClient::new(*self.stack, &tcp_state);
+        let tcp_client = embassy_net::tcp::client::TcpClient::new(*self.stack, &tcp_state);
         let dns = embassy_net::dns::DnsSocket::new(*self.stack);
 
         let mut client = ReqwlessClient::new_with_tls(&tcp_client, &dns, tls_config);
 
-        let mut header_buf = [0u8; 2048];
+        let mut header_buf = vec![0u8; 2048].into_boxed_slice();
 
-        let result = embassy_time::with_timeout(
-            embassy_time::Duration::from_secs(15),
-            async {
-                let req_handle = client.request(method, url).await.map_err(|e| {
-                    defmt::error!("Request error: {:?}", defmt::Debug2Format(&e));
+        let result = embassy_time::with_timeout(embassy_time::Duration::from_secs(15), async {
+            let req_handle = client.request(method, url).await.map_err(|e| {
+                defmt::error!("Request error: {:?}", defmt::Debug2Format(&e));
+                NetworkError::ConnectionFailed
+            })?;
+
+            // Build and send request; body presence changes the return type
+            // so we must branch and read body in each arm
+            let mut response = Response::new();
+
+            if let Some(body_data) = body {
+                let mut req_with_body = req_handle.headers(headers).body(body_data);
+                let resp = req_with_body.send(&mut header_buf).await.map_err(|e| {
+                    defmt::error!("Send error: {:?}", defmt::Debug2Format(&e));
                     NetworkError::ConnectionFailed
                 })?;
 
-                // Build and send request; body presence changes the return type
-                // so we must branch and read body in each arm
-                let mut response = Response::new();
-
-                if let Some(body_data) = body {
-                    let mut req_with_body = req_handle.headers(headers).body(body_data);
-                    let resp = req_with_body
-                        .send(&mut header_buf)
-                        .await
-                        .map_err(|e| {
-                            defmt::error!("Send error: {:?}", defmt::Debug2Format(&e));
-                            NetworkError::ConnectionFailed
-                        })?;
-
-                    response.status = resp.status.0;
-                    let body = resp.body().read_to_end().await.map_err(|e| {
-                        defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
-                        NetworkError::ConnectionFailed
-                    })?;
-                    for &byte in body.iter() {
-                        if response.body.push(byte).is_err() {
-                            break;
-                        }
-                    }
-                } else {
-                    let mut req_with_headers = req_handle.headers(headers);
-                    let resp = req_with_headers
-                        .send(&mut header_buf)
-                        .await
-                        .map_err(|e| {
-                            defmt::error!("Send error: {:?}", defmt::Debug2Format(&e));
-                            NetworkError::ConnectionFailed
-                        })?;
-
-                    response.status = resp.status.0;
-                    let body = resp.body().read_to_end().await.map_err(|e| {
-                        defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
-                        NetworkError::ConnectionFailed
-                    })?;
-                    for &byte in body.iter() {
-                        if response.body.push(byte).is_err() {
-                            break;
-                        }
+                response.status = resp.status.0;
+                let body = resp.body().read_to_end().await.map_err(|e| {
+                    defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
+                    NetworkError::ConnectionFailed
+                })?;
+                for &byte in body.iter() {
+                    if response.body.push(byte).is_err() {
+                        break;
                     }
                 }
+            } else {
+                let mut req_with_headers = req_handle.headers(headers);
+                let resp = req_with_headers.send(&mut header_buf).await.map_err(|e| {
+                    defmt::error!("Send error: {:?}", defmt::Debug2Format(&e));
+                    NetworkError::ConnectionFailed
+                })?;
 
-                defmt::info!("HTTP {} - body {} bytes", response.status, response.body.len());
-                Ok(response)
-            },
-        )
+                response.status = resp.status.0;
+                let body = resp.body().read_to_end().await.map_err(|e| {
+                    defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
+                    NetworkError::ConnectionFailed
+                })?;
+                for &byte in body.iter() {
+                    if response.body.push(byte).is_err() {
+                        break;
+                    }
+                }
+            }
+
+            defmt::info!(
+                "HTTP {} - body {} bytes",
+                response.status,
+                response.body.len()
+            );
+            Ok(response)
+        })
         .await;
 
         match result {

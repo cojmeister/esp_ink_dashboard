@@ -1,17 +1,16 @@
-[target.xtensa-esp32-none-elf]
-runner = "espflash flash --monitor --chip esp32 --log-format defmt --partition-table partitions.csv"
-rustflags = [
-  "-C", "link-arg=-nostartfiles",
-]
+[target.riscv32imac-unknown-none-elf]
+runner = "espflash flash --monitor --log-format defmt --partition-table partitions.csv"
+rustflags = ["-C", "force-frame-pointers"]
 
 [env]
 DEFMT_LOG="info"
-# Reduce esp-wifi buffer sizes to free up heap for application use
-# These dramatically reduce heap consumption (~40KB savings)
-ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM="3"    # Default: 10
-ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM="16"  # Default: 32
-ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM="16"  # Default: 32
-ESP_WIFI_CONFIG_RX_BA_WIN="3"            # Default: 6
+# Reduced WiFi buffer counts to prevent heap contention with the WiFi blob.
+# The blob and app share the same esp_alloc heap — default counts (10/32/32/6)
+# consume ~130KB peak, leaving insufficient headroom for TLS allocations.
+ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM="5"
+ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM="16"
+ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM="16"
+ESP_WIFI_CONFIG_RX_BA_WIN="4"
 
 [alias]
 # Note: Cannot override built-in 'test' command with alias
@@ -21,4 +20,4 @@ t = "test --lib --no-default-features"
 
 # Note: target and build-std are intentionally NOT set here
 # This allows cargo test to run on the host system
-# For embedded builds, use: cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+# For embedded builds, use: cargo build --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core

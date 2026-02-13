@@ -1,4 +1,4 @@
-# ESP32 Partition Table for OTA Updates
+# ESP32-C6 Partition Table for OTA Updates
 # Name,   Type, SubType, Offset,  Size, Flags
 nvs,      data, nvs,     0x9000,  16K,
 otadata,  data, ota,     0xd000,  8K,

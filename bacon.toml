@@ -3,16 +3,16 @@ default_job = "check"
 env.CARGO_TERM_COLOR = "always"
 
 [jobs.check]
-command = ["cargo", "check", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+command = ["cargo", "check", "--lib", "--no-default-features", "--target", "riscv32imac-unknown-none-elf", "-Zbuild-std=alloc,core"]
 need_stdout = false
 
 [jobs.check-all]
-command = ["cargo", "check", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+command = ["cargo", "check", "--lib", "--no-default-features", "--target", "riscv32imac-unknown-none-elf", "-Zbuild-std=alloc,core"]
 need_stdout = false
 
 # Run clippy on the default target
 [jobs.clippy]
-command = ["cargo", "clippy", "--lib", "--no-default-features", "--target", "xtensa-esp32-none-elf", "-Zbuild-std=alloc,core"]
+command = ["cargo", "clippy", "--lib", "--no-default-features", "--target", "riscv32imac-unknown-none-elf", "-Zbuild-std=alloc,core"]
 need_stdout = false
 
 [jobs.test]
