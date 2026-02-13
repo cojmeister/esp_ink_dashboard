@@ -107,6 +107,8 @@ pub mod server {
                 // Listen on port 80
                 if let Err(e) = socket.accept(80).await {
                     error!("Accept error: {:?}", e);
+                    socket.abort();
+                    embassy_time::Timer::after(Duration::from_millis(200)).await;
                     continue;
                 }
 
@@ -119,6 +121,7 @@ pub mod server {
 
                 socket.close();
                 embassy_time::Timer::after(Duration::from_millis(100)).await;
+                socket.abort();
             }
         }
 

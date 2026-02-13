@@ -207,7 +207,21 @@ impl FlashStorage {
         alloc::boxed::Box<heapless::Vec<(String<16>, heapless::Vec<u8, 512>), 50>>,
         StorageError,
     > {
-        let mut entries = alloc::boxed::Box::new(heapless::Vec::new());
+        let mut entries = unsafe {
+            let layout = alloc::alloc::Layout::new::<
+                heapless::Vec<(String<16>, heapless::Vec<u8, 512>), 50>,
+            >();
+            let ptr = alloc::alloc::alloc_zeroed(layout);
+            if ptr.is_null() {
+                return Err(StorageError::FlashError);
+            }
+            // SAFETY (verified against heapless 0.8.0 Vec layout: { len: usize, buffer: [MaybeUninit<T>; N] }):
+            // - len = 0 (zeroed) → empty vec, no elements accessed
+            // - buffer = zeroed MaybeUninit → any bit pattern is valid
+            alloc::boxed::Box::from_raw(
+                ptr as *mut heapless::Vec<(String<16>, heapless::Vec<u8, 512>), 50>,
+            )
+        };
 
         let count = self.read_entry_count()?;
         let mut offset = Self::HEADER_SIZE;
