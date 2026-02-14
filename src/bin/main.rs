@@ -17,13 +17,13 @@ use esp_ink_dashboard::network::WiFiManager;
 use esp_ink_dashboard::storage::ConfigManager;
 use esp_ink_dashboard::web::server::{DisplayChannel, WebServer};
 use esp_ink_dashboard::web::ServerMode;
-use {esp_println as _, esp_backtrace as _};
+use {esp_backtrace as _, esp_println as _};
 
 // Channel for web server / fetch tasks to signal display updates
 static DISPLAY_CHANNEL: DisplayChannel = DisplayChannel::new();
 
 // Shared calendar event data (written by fetch task, read by main loop)
-type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 10>;
+type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 3>;
 static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
@@ -59,8 +59,9 @@ async fn main(spawner: Spawner) {
 
     // ESP32-C6 has ~512KB unified HP-SRAM (no split dram2_seg like ESP32)
     // 208KB heap (WiFi ~70KB + TLS ~31KB + display ~15KB + headroom ~72KB);
-    // 96KB task arena; remaining RAM goes to the main thread stack (~46KB),
-    // enough for WiFi interrupt handlers and TLS P-256 ECDHE crypto.
+    // 96KB task arena; remaining ~208KB for stack + static data.
+    // Keep arena at 96KB (not 128KB) — 128KB leaves only 70KB free, causing
+    // WiFi blob crash during TLS crypto stack spikes.
     esp_alloc::heap_allocator!(size: 208 * 1024);
 
     let timer0 = TimerGroup::new(peripherals.TIMG1);
@@ -344,13 +345,7 @@ async fn main(spawner: Spawner) {
                         weact_studio_epd::Color::White,
                     );
                     if let Some(ref events) = events {
-                        screens::render_dashboard(
-                            &mut renderer,
-                            "E-Ink Dashboard",
-                            "",
-                            events,
-                            "",
-                        );
+                        screens::render_dashboard(&mut renderer, "E-Ink Dashboard", "", events, "");
                     } else {
                         screens::render_dashboard_ready(&mut renderer);
                     }
@@ -449,12 +444,29 @@ async fn calendar_fetch_task(
 
         let access_token = google_config.access_token.as_ref().unwrap();
 
+        // Log token prefix+suffix so user can verify and use with test_credentials.sh
+        let token_str = access_token.as_str();
+        let token_len = token_str.len();
+        if token_len > 14 {
+            info!(
+                "Calendar: using token {}...{} (len={})",
+                &token_str[..10],
+                &token_str[token_len - 4..],
+                token_len
+            );
+        }
+
         // Build the events URL (no timeMin for now — server defaults to current time)
-        let url = google_calendar::build_events_url("", 5);
+        let url = google_calendar::build_events_url("", 2);
 
         let mut auth_value: heapless::String<600> = heapless::String::new();
         let _ = auth_value.push_str("Bearer ");
         let _ = auth_value.push_str(access_token.as_str());
+
+        info!(
+            "Calendar: fetching events, heap free={}",
+            esp_alloc::HEAP.free()
+        );
 
         let mut http_client = HttpClient::new(stack);
         let result = http_client
@@ -473,17 +485,21 @@ async fn calendar_fetch_task(
                         display_channel.send(()).await;
                     }
                     Err(_) => {
-                        error!("Calendar: failed to parse events response");
+                        let snippet_len = body_str.len().min(200);
+                        error!(
+                            "Calendar: parse failed, body[..{}]: {}",
+                            snippet_len,
+                            &body_str[..snippet_len]
+                        );
                     }
                 }
             }
             Ok(resp) if resp.status == 401 => {
-                // Access token expired — try refreshing
                 info!("Calendar: 401, refreshing access token...");
                 if let Some(ref refresh_token) = google_config.refresh_token {
                     let refresh_body = oauth::build_refresh_body(
-                        google_config.client_id.as_str(),
-                        google_config.client_secret.as_str(),
+                        oauth::GOOGLE_CLIENT_ID,
+                        oauth::GOOGLE_CLIENT_SECRET,
                         refresh_token.as_str(),
                     );
 
@@ -511,7 +527,10 @@ async fn calendar_fetch_task(
                                 } else {
                                     Some(new_rt.as_str())
                                 };
-                                if config.set_tokens(new_at.as_str(), rt, expires_in, 0).is_ok() {
+                                if config
+                                    .set_tokens(new_at.as_str(), rt, expires_in, 0)
+                                    .is_ok()
+                                {
                                     let _ = config_manager.save_google(&config);
                                     info!("Calendar: tokens refreshed, will fetch next cycle");
                                 }
@@ -526,10 +545,19 @@ async fn calendar_fetch_task(
                 }
             }
             Ok(resp) => {
-                info!("Calendar: unexpected HTTP status {}", resp.status);
+                let body_str = resp.body_as_str().unwrap_or("");
+                let snippet_len = body_str.len().min(200);
+                error!(
+                    "Calendar: HTTP {}, body[..{}]: {}",
+                    resp.status,
+                    snippet_len,
+                    &body_str[..snippet_len]
+                );
             }
             Err(e) => {
-                error!("Calendar: fetch failed: {:?}", e);
+                error!("Calendar: network error: {:?}", e);
+                Timer::after(Duration::from_secs(15)).await;
+                continue;
             }
         }
 

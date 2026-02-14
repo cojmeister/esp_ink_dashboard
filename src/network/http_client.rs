@@ -6,7 +6,7 @@
 use super::NetworkError;
 use heapless::Vec;
 
-const MAX_RESPONSE_SIZE: usize = 4096;
+const MAX_RESPONSE_SIZE: usize = 2048;
 
 /// HTTP Response
 #[derive(Debug)]

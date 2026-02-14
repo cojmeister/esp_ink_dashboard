@@ -10,6 +10,12 @@ use heapless::String;
 pub const DEVICE_CODE_URL: &str = "https://oauth2.googleapis.com/device/code";
 pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
+/// Compile-time OAuth credentials loaded from .env
+#[cfg(feature = "embedded")]
+pub const GOOGLE_CLIENT_ID: &str = env!("GOOGLE_CLIENT_ID");
+#[cfg(feature = "embedded")]
+pub const GOOGLE_CLIENT_SECRET: &str = env!("GOOGLE_CLIENT_SECRET");
+
 /// Scopes needed for Calendar read access
 /// Note: tasks.readonly is not supported in the OAuth device flow
 pub const SCOPES: &str = "https://www.googleapis.com/auth/calendar.readonly";

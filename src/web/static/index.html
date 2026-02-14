@@ -61,22 +61,8 @@
     </section>
 
     <section>
-        <h2>Google Calendar &amp; Tasks</h2>
-        <form action="/config/google" method="post">
-            <label>Client ID:
-                <input type="text" name="client_id" required maxlength="256" placeholder="xxxxx.apps.googleusercontent.com">
-            </label>
-            <label>Client Secret:
-                <input type="password" name="client_secret" required maxlength="128" placeholder="Your client secret">
-            </label>
-            <button type="submit">Save Google Settings</button>
-        </form>
-        <small>Get OAuth credentials from <a href="https://console.cloud.google.com" target="_blank">Google Cloud Console</a>. Use "TV and Limited Input" app type.</small>
-    </section>
-
-    <section>
         <h2>Google Account Authorization</h2>
-        <p style="margin-bottom:15px;color:#555">After saving your Google credentials above, authorize access to your Calendar and Tasks:</p>
+        <p style="margin-bottom:15px;color:#555">Authorize access to your Google Calendar:</p>
         <div id="oauth-status" style="display:none;background:#e8f4f8;padding:15px;border-radius:4px;margin-bottom:15px;">
             <p><strong>Your code:</strong> <span id="oauth-code" style="font-size:24px;font-family:monospace;color:#007bff;letter-spacing:2px"></span></p>
             <p>Visit <a id="oauth-url" href="#" target="_blank" style="font-weight:bold"></a> and enter this code.</p>

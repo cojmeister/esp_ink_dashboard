@@ -26,6 +26,9 @@ pub fn build_events_url(time_min: &str, max_results: u8) -> String<512> {
     let s = format_u8(max_results, &mut buf);
     let _ = url.push_str(s);
 
+    // Request only the fields we need — shrinks response from ~5KB to ~500B
+    let _ = url.push_str("&fields=items(summary,start,end,location)");
+
     if !time_min.is_empty() {
         let _ = url.push_str("&timeMin=");
         // URL-encode the timestamp (colons and plus signs)
@@ -61,8 +64,8 @@ pub fn build_events_url(time_min: &str, max_results: u8) -> String<512> {
 /// ```json
 ///   "start": {"date": "2026-02-13"}
 /// ```
-pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 10>, ()> {
-    let mut events: Vec<CalendarEvent, 10> = Vec::new();
+pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 3>, ()> {
+    let mut events: Vec<CalendarEvent, 3> = Vec::new();
 
     // Find the "items" array
     let items_start = json.find("\"items\"").ok_or(())?;
@@ -77,7 +80,7 @@ pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 10>, ()> {
     let mut pos = 1; // skip opening '['
     let bytes = items_arr.as_bytes();
 
-    while pos < bytes.len() && events.len() < 10 {
+    while pos < bytes.len() && events.len() < 3 {
         // Find next object start
         match find_next_object(bytes, pos) {
             Some((obj_start, obj_end)) => {

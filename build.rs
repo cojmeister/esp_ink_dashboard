@@ -2,6 +2,21 @@ fn main() {
     // Only add embedded linker scripts when building for embedded targets
     #[cfg(feature = "embedded")]
     {
+        // Load .env file and emit compile-time env vars (e.g. GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+        if let Ok(contents) = std::fs::read_to_string(".env") {
+            for line in contents.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((key, value)) = line.split_once('=') {
+                    let value = value.trim().trim_matches('"');
+                    println!("cargo:rustc-env={key}={value}");
+                }
+            }
+            println!("cargo:rerun-if-changed=.env");
+        }
+
         linker_be_nice();
         println!("cargo:rustc-link-arg=-Tdefmt.x");
         // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)

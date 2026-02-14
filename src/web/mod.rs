@@ -132,7 +132,7 @@ pub mod server {
             let mut buffer = [0u8; HTTP_BUFFER_SIZE];
             let mut total_read = 0;
 
-            // Read HTTP request
+            // Read HTTP request headers
             loop {
                 let n = socket.read(&mut buffer[total_read..]).await?;
                 if n == 0 {
@@ -150,6 +150,30 @@ pub mod server {
 
                 if total_read >= buffer.len() {
                     break;
+                }
+            }
+
+            // If there's a Content-Length, keep reading until we have the full body
+            if total_read < buffer.len() {
+                if let Some(content_length) = parse_content_length(&buffer[..total_read]) {
+                    let request_so_far =
+                        core::str::from_utf8(&buffer[..total_read]).unwrap_or("");
+                    if let Some(header_end) = request_so_far.find("\r\n\r\n") {
+                        let body_start = header_end + 4;
+                        let body_received = total_read - body_start;
+                        let body_remaining = content_length.saturating_sub(body_received);
+                        let can_read = (buffer.len() - total_read).min(body_remaining);
+
+                        let mut remaining = can_read;
+                        while remaining > 0 {
+                            let n = socket.read(&mut buffer[total_read..total_read + remaining]).await?;
+                            if n == 0 {
+                                break;
+                            }
+                            total_read += n;
+                            remaining -= n;
+                        }
+                    }
                 }
             }
 
@@ -187,8 +211,6 @@ pub mod server {
                         self.handle_index(socket).await?;
                     } else if request.starts_with("POST /config/wifi") {
                         self.handle_wifi_config(socket, request).await?;
-                    } else if request.starts_with("POST /config/google") {
-                        self.handle_google_config(socket, request).await?;
                     } else if request.starts_with("POST /config/weather") {
                         self.handle_weather_config(socket, request).await?;
                     } else if request.starts_with("POST /config/schedule") {
@@ -441,61 +463,6 @@ pub mod server {
                     }
                 } else {
                     self.send_error_response(socket, "Missing SSID or password")
-                        .await?;
-                }
-            } else {
-                self.send_error_response(socket, "Invalid request").await?;
-            }
-
-            Ok(())
-        }
-
-        async fn handle_google_config(
-            &mut self,
-            socket: &mut TcpSocket<'_>,
-            request: &str,
-        ) -> Result<(), embassy_net::tcp::Error> {
-            info!("Handling Google config");
-
-            if let Some(body) = request.split("\r\n\r\n").nth(1) {
-                let mut client_id: Option<String<256>> = None;
-                let mut client_secret: Option<String<128>> = None;
-
-                for pair in body.split('&') {
-                    if let Some((key, value)) = pair.split_once('=') {
-                        let decoded = urlencoding_decode(value);
-                        if key == "client_id" {
-                            client_id = String::try_from(decoded.as_str()).ok();
-                        } else if key == "client_secret" {
-                            client_secret = String::try_from(decoded.as_str()).ok();
-                        }
-                    }
-                }
-
-                if let (Some(client_id), Some(client_secret)) = (client_id, client_secret) {
-                    match GoogleConfig::new(client_id.as_str(), client_secret.as_str()) {
-                        Ok(config) => match self.config_manager.save_google(&config) {
-                            Ok(_) => {
-                                info!("Google config saved");
-                                let _ = self.config_manager.mark_setup_complete();
-                                self.display_channel.try_send(()).ok();
-                                self.send_success_response(socket, "Google configuration saved!")
-                                    .await?;
-                            }
-                            Err(_) => {
-                                error!("Failed to save Google config");
-                                self.send_error_response(socket, "Failed to save configuration")
-                                    .await?;
-                            }
-                        },
-                        Err(_) => {
-                            error!("Invalid Google config");
-                            self.send_error_response(socket, "Invalid Google configuration")
-                                .await?;
-                        }
-                    }
-                } else {
-                    self.send_error_response(socket, "Missing client ID or secret")
                         .await?;
                 }
             } else {
@@ -773,33 +740,9 @@ pub mod server {
         ) -> Result<(), embassy_net::tcp::Error> {
             info!("OAuth: starting device code flow");
 
-            // Load Google config to get client_id
-            let google_config = match self.config_manager.load_google() {
-                Ok(config) => config,
-                Err(_) => {
-                    return self
-                        .send_json_response(
-                            socket,
-                            400,
-                            r#"{"error":"Save Google credentials first"}"#,
-                        )
-                        .await;
-                }
-            };
-
-            if !google_config.has_credentials() {
-                return self
-                    .send_json_response(
-                        socket,
-                        400,
-                        r#"{"error":"Save Google credentials first"}"#,
-                    )
-                    .await;
-            }
-
-            // Build device code request body
+            // Build device code request body using compile-time credentials
             let body = crate::services::oauth::build_device_code_body(
-                google_config.client_id.as_str(),
+                crate::services::oauth::GOOGLE_CLIENT_ID,
             );
 
             // Make HTTPS POST to Google's device code endpoint
@@ -886,20 +829,6 @@ pub mod server {
         ) -> Result<(), embassy_net::tcp::Error> {
             info!("OAuth: polling for token");
 
-            // Load Google config
-            let google_config = match self.config_manager.load_google() {
-                Ok(config) => config,
-                Err(_) => {
-                    return self
-                        .send_json_response(
-                            socket,
-                            400,
-                            r#"{"error":"No Google credentials saved"}"#,
-                        )
-                        .await;
-                }
-            };
-
             // Load device_code from NVS
             let device_code = match self
                 .config_manager
@@ -918,14 +847,10 @@ pub mod server {
                 }
             };
 
-            // Build token poll request
-            info!("OAuth poll: client_id len={}, client_secret len={}, device_code len={}",
-                google_config.client_id.len(),
-                google_config.client_secret.len(),
-                device_code.len());
+            // Build token poll request using compile-time credentials
             let body = crate::services::oauth::build_token_poll_body(
-                google_config.client_id.as_str(),
-                google_config.client_secret.as_str(),
+                crate::services::oauth::GOOGLE_CLIENT_ID,
+                crate::services::oauth::GOOGLE_CLIENT_SECRET,
                 device_code.as_str(),
             );
 
@@ -950,8 +875,12 @@ pub mod server {
                         }) => {
                             info!("OAuth: tokens received!");
 
-                            // Save tokens to Google config
-                            let mut config = google_config;
+                            // Save tokens to Google config (use compile-time credentials)
+                            let mut config = GoogleConfig::new(
+                                crate::services::oauth::GOOGLE_CLIENT_ID,
+                                crate::services::oauth::GOOGLE_CLIENT_SECRET,
+                            )
+                            .unwrap();
                             if config
                                 .set_tokens(
                                     access_token.as_str(),
@@ -1215,6 +1144,17 @@ pub mod server {
             socket.flush().await?;
             Ok(())
         }
+    }
+
+    // Parse Content-Length header value from raw HTTP request bytes
+    fn parse_content_length(buf: &[u8]) -> Option<usize> {
+        let request = core::str::from_utf8(buf).ok()?;
+        for line in request.lines() {
+            if line.len() > 16 && line[..16].eq_ignore_ascii_case("content-length: ") {
+                return line[16..].trim().parse().ok();
+            }
+        }
+        None
     }
 
     // Helper function to decode URL-encoded strings
