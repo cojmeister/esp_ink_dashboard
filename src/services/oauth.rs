@@ -10,9 +10,9 @@ use heapless::String;
 pub const DEVICE_CODE_URL: &str = "https://oauth2.googleapis.com/device/code";
 pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
-/// Scopes needed for Calendar + Tasks read access
-pub const SCOPES: &str =
-    "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/tasks.readonly";
+/// Scopes needed for Calendar read access
+/// Note: tasks.readonly is not supported in the OAuth device flow
+pub const SCOPES: &str = "https://www.googleapis.com/auth/calendar.readonly";
 
 /// Response from the device code request
 #[derive(Debug, Clone)]
@@ -54,6 +54,23 @@ pub fn build_device_code_body(client_id: &str) -> String<512> {
     body
 }
 
+/// Build the POST body for refreshing an access token
+pub fn build_refresh_body(
+    client_id: &str,
+    client_secret: &str,
+    refresh_token: &str,
+) -> String<512> {
+    let mut body = String::new();
+    let _ = write_urlencoded(&mut body, "client_id", client_id);
+    let _ = body.push('&');
+    let _ = write_urlencoded(&mut body, "client_secret", client_secret);
+    let _ = body.push('&');
+    let _ = write_urlencoded(&mut body, "refresh_token", refresh_token);
+    let _ = body.push('&');
+    let _ = write_urlencoded(&mut body, "grant_type", "refresh_token");
+    body
+}
+
 /// Build the POST body for token polling
 pub fn build_token_poll_body(
     client_id: &str,
@@ -91,7 +108,11 @@ pub fn parse_device_code_response(json: &str) -> Result<DeviceCodeResponse, ()> 
     // Parse individual fields from JSON using simple extraction
     let device_code = extract_json_string(json, "device_code").ok_or(())?;
     let user_code = extract_json_string(json, "user_code").ok_or(())?;
-    let verification_url = extract_json_string(json, "verification_url").ok_or(())?;
+    // Google may return either "verification_url" or "verification_uri" (RFC 8628).
+    // Default to Google's well-known URL as safety net if body was truncated.
+    let verification_url = extract_json_string(json, "verification_url")
+        .or_else(|| extract_json_string(json, "verification_uri"))
+        .unwrap_or("https://www.google.com/device");
     let expires_in = extract_json_number(json, "expires_in").unwrap_or(1800);
     let interval = extract_json_number(json, "interval").unwrap_or(5);
 
@@ -139,8 +160,8 @@ pub fn parse_token_response(json: &str) -> Result<TokenPollResult, ()> {
     })
 }
 
-// Simple JSON string field extractor (avoids pulling in full serde for these small responses)
-fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+/// Simple JSON string field extractor (avoids pulling in full serde for these small responses)
+pub fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     // Look for "key": "value" pattern
     let search = {
         let mut s: String<128> = String::new();
@@ -184,8 +205,8 @@ fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     Some(&value_str[..end])
 }
 
-// Simple JSON number field extractor
-fn extract_json_number(json: &str, key: &str) -> Option<u32> {
+/// Simple JSON number field extractor
+pub fn extract_json_number(json: &str, key: &str) -> Option<u32> {
     let search = {
         let mut s: String<128> = String::new();
         let _ = s.push('"');
@@ -255,7 +276,17 @@ mod tests {
         assert!(s.contains("client_id=my-client-id.apps.googleusercontent.com"));
         assert!(s.contains("scope="));
         assert!(s.contains("calendar.readonly"));
-        assert!(s.contains("tasks.readonly"));
+        assert!(!s.contains("tasks.readonly"));
+    }
+
+    #[test]
+    fn test_build_refresh_body() {
+        let body = build_refresh_body("client-id", "client-secret", "1//0abcdef");
+        let s = body.as_str();
+        assert!(s.contains("client_id=client-id"));
+        assert!(s.contains("client_secret=client-secret"));
+        assert!(s.contains("refresh_token=1%2F%2F0abcdef"));
+        assert!(s.contains("grant_type=refresh_token"));
     }
 
     #[test]

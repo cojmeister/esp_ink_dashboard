@@ -106,7 +106,7 @@ impl HttpClient {
 
         let mut client = ReqwlessClient::new_with_tls(&tcp_client, &dns, tls_config);
 
-        let mut header_buf = vec![0u8; 2048].into_boxed_slice();
+        let mut header_buf = vec![0u8; 4096].into_boxed_slice();
 
         let result = embassy_time::with_timeout(embassy_time::Duration::from_secs(15), async {
             let req_handle = client.request(method, url).await.map_err(|e| {
@@ -118,6 +118,10 @@ impl HttpClient {
             // so we must branch and read body in each arm
             let mut response = Response::new();
 
+            // Allocate a separate body buffer so chunked decoding doesn't
+            // collide with header_buf (works around reqwless in-place bug).
+            let mut body_buf = vec![0u8; MAX_RESPONSE_SIZE].into_boxed_slice();
+
             if let Some(body_data) = body {
                 let mut req_with_body = req_handle.headers(headers).body(body_data);
                 let resp = req_with_body.send(&mut header_buf).await.map_err(|e| {
@@ -126,11 +130,14 @@ impl HttpClient {
                 })?;
 
                 response.status = resp.status.0;
-                let body = resp.body().read_to_end().await.map_err(|e| {
+                defmt::info!("content_length={:?} transfer_encoding={:?}",
+                    resp.content_length,
+                    defmt::Debug2Format(&resp.transfer_encoding));
+                let body_len = resp.body().reader().read_to_end(&mut body_buf).await.map_err(|e| {
                     defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
                     NetworkError::ConnectionFailed
                 })?;
-                for &byte in body.iter() {
+                for &byte in body_buf[..body_len].iter() {
                     if response.body.push(byte).is_err() {
                         break;
                     }
@@ -143,11 +150,14 @@ impl HttpClient {
                 })?;
 
                 response.status = resp.status.0;
-                let body = resp.body().read_to_end().await.map_err(|e| {
+                defmt::info!("content_length={:?} transfer_encoding={:?}",
+                    resp.content_length,
+                    defmt::Debug2Format(&resp.transfer_encoding));
+                let body_len = resp.body().reader().read_to_end(&mut body_buf).await.map_err(|e| {
                     defmt::error!("Body error: {:?}", defmt::Debug2Format(&e));
                     NetworkError::ConnectionFailed
                 })?;
-                for &byte in body.iter() {
+                for &byte in body_buf[..body_len].iter() {
                     if response.body.push(byte).is_err() {
                         break;
                     }
@@ -159,6 +169,11 @@ impl HttpClient {
                 response.status,
                 response.body.len()
             );
+            if response.status >= 400 {
+                if let Ok(body_str) = core::str::from_utf8(&response.body) {
+                    defmt::error!("HTTP error body: {}", body_str);
+                }
+            }
             Ok(response)
         })
         .await;

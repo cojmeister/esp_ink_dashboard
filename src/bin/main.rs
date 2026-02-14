@@ -6,8 +6,10 @@
     holding buffers for the duration of a data transfer."
 )]
 
-use defmt::info;
+use core::cell::RefCell;
+use defmt::{error, info};
 use embassy_executor::Spawner;
+use embassy_sync::blocking_mutex::CriticalSectionMutex;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
@@ -17,8 +19,13 @@ use esp_ink_dashboard::web::server::{DisplayChannel, WebServer};
 use esp_ink_dashboard::web::ServerMode;
 use {esp_println as _, esp_backtrace as _};
 
-// Channel for web server to signal display updates
+// Channel for web server / fetch tasks to signal display updates
 static DISPLAY_CHANNEL: DisplayChannel = DisplayChannel::new();
+
+// Shared calendar event data (written by fetch task, read by main loop)
+type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 10>;
+static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
+    CriticalSectionMutex::new(RefCell::new(None));
 
 // Network stack imports
 use embassy_net::{
@@ -51,10 +58,10 @@ async fn main(spawner: Spawner) {
     let peripherals = esp_hal::init(config);
 
     // ESP32-C6 has ~512KB unified HP-SRAM (no split dram2_seg like ESP32)
-    // 240KB heap (WiFi ~70KB + TLS ~31KB + display ~15KB + headroom);
-    // remaining RAM goes to the main thread stack (~63KB with header_buf on heap),
-    // enough for TLS P-256 ECDHE crypto (deeply nested).
-    esp_alloc::heap_allocator!(size: 240 * 1024);
+    // 208KB heap (WiFi ~70KB + TLS ~31KB + display ~15KB + headroom ~72KB);
+    // 96KB task arena; remaining RAM goes to the main thread stack (~46KB),
+    // enough for WiFi interrupt handlers and TLS P-256 ECDHE crypto.
+    esp_alloc::heap_allocator!(size: 208 * 1024);
 
     let timer0 = TimerGroup::new(peripherals.TIMG1);
     let timer1 = TimerGroup::new(peripherals.TIMG0);
@@ -238,6 +245,12 @@ async fn main(spawner: Spawner) {
                 ))
                 .unwrap();
             info!("Web server task spawned (Config mode)");
+
+            // Spawn calendar fetch task
+            spawner
+                .spawn(calendar_fetch_task(stack_ref, &DISPLAY_CHANNEL))
+                .unwrap();
+            info!("Calendar fetch task spawned");
         }
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
@@ -315,11 +328,14 @@ async fn main(spawner: Spawner) {
         }
     }
 
-    // Main loop - heartbeat + listen for display update signals from web server
+    // Main loop - heartbeat + listen for display update signals
     loop {
         match embassy_time::with_timeout(Duration::from_secs(60), DISPLAY_CHANNEL.receive()).await {
             Ok(()) => {
-                info!("Config saved - updating display to Dashboard Ready");
+                info!("Display update signal received");
+                // Check if we have calendar data to render
+                let events: Option<CalendarEvents> =
+                    CALENDAR_DATA.lock(|cell| cell.borrow().clone());
                 {
                     let buf = display.display_buffer_mut();
                     let mut renderer = Renderer::new(
@@ -327,7 +343,17 @@ async fn main(spawner: Spawner) {
                         weact_studio_epd::Color::Black,
                         weact_studio_epd::Color::White,
                     );
-                    screens::render_dashboard_ready(&mut renderer);
+                    if let Some(ref events) = events {
+                        screens::render_dashboard(
+                            &mut renderer,
+                            "E-Ink Dashboard",
+                            "",
+                            events,
+                            "",
+                        );
+                    } else {
+                        screens::render_dashboard_ready(&mut renderer);
+                    }
                 }
                 display.update().expect("Display update failed");
                 info!("Display updated");
@@ -391,15 +417,127 @@ async fn mdns_server_task(stack: &'static Stack<'static>) -> ! {
 }
 
 #[embassy_executor::task]
-async fn update_task() {
-    // TODO: In future phases, this will:
-    // 1. Connect to WiFi
-    // 2. Fetch data from APIs (Calendar, Tasks, Weather)
-    // 3. Update display
-    // 4. Enter deep sleep between updates
+async fn calendar_fetch_task(
+    stack: &'static Stack<'static>,
+    display_channel: &'static DisplayChannel,
+) {
+    use esp_ink_dashboard::network::HttpClient;
+    use esp_ink_dashboard::services::{google_calendar, oauth};
+
+    // Wait for network to settle before first fetch
+    Timer::after(Duration::from_secs(10)).await;
 
     loop {
-        Timer::after(Duration::from_secs(600)).await; // 10 minutes
-        info!("Update task would refresh data here");
+        // Create a fresh ConfigManager each iteration to read latest tokens
+        let mut config_manager = match ConfigManager::new() {
+            Ok(cm) => cm,
+            Err(_) => {
+                info!("Calendar: failed to init ConfigManager, retrying...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let google_config = match config_manager.load_google() {
+            Ok(c) if c.access_token.is_some() => c,
+            _ => {
+                info!("Calendar: no access token yet, waiting...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let access_token = google_config.access_token.as_ref().unwrap();
+
+        // Build the events URL (no timeMin for now — server defaults to current time)
+        let url = google_calendar::build_events_url("", 5);
+
+        let mut auth_value: heapless::String<600> = heapless::String::new();
+        let _ = auth_value.push_str("Bearer ");
+        let _ = auth_value.push_str(access_token.as_str());
+
+        let mut http_client = HttpClient::new(stack);
+        let result = http_client
+            .get(url.as_str(), &[("Authorization", auth_value.as_str())])
+            .await;
+
+        match result {
+            Ok(resp) if resp.status == 200 => {
+                let body_str = resp.body_as_str().unwrap_or("{}");
+                match google_calendar::parse_events_response(body_str) {
+                    Ok(events) => {
+                        info!("Calendar: fetched {} events", events.len());
+                        CALENDAR_DATA.lock(|cell| {
+                            *cell.borrow_mut() = Some(events);
+                        });
+                        display_channel.send(()).await;
+                    }
+                    Err(_) => {
+                        error!("Calendar: failed to parse events response");
+                    }
+                }
+            }
+            Ok(resp) if resp.status == 401 => {
+                // Access token expired — try refreshing
+                info!("Calendar: 401, refreshing access token...");
+                if let Some(ref refresh_token) = google_config.refresh_token {
+                    let refresh_body = oauth::build_refresh_body(
+                        google_config.client_id.as_str(),
+                        google_config.client_secret.as_str(),
+                        refresh_token.as_str(),
+                    );
+
+                    let mut http_client2 = HttpClient::new(stack);
+                    let refresh_result = http_client2
+                        .post(
+                            oauth::TOKEN_URL,
+                            &[("Content-Type", "application/x-www-form-urlencoded")],
+                            refresh_body.as_bytes(),
+                        )
+                        .await;
+
+                    match refresh_result {
+                        Ok(rr) if rr.status == 200 => {
+                            let body = rr.body_as_str().unwrap_or("{}");
+                            if let Ok(oauth::TokenPollResult::Success {
+                                access_token: new_at,
+                                refresh_token: new_rt,
+                                expires_in,
+                            }) = oauth::parse_token_response(body)
+                            {
+                                let mut config = google_config.clone();
+                                let rt = if new_rt.is_empty() {
+                                    None
+                                } else {
+                                    Some(new_rt.as_str())
+                                };
+                                if config.set_tokens(new_at.as_str(), rt, expires_in, 0).is_ok() {
+                                    let _ = config_manager.save_google(&config);
+                                    info!("Calendar: tokens refreshed, will fetch next cycle");
+                                }
+                            }
+                        }
+                        _ => {
+                            error!("Calendar: token refresh failed");
+                        }
+                    }
+                } else {
+                    error!("Calendar: no refresh token available");
+                }
+            }
+            Ok(resp) => {
+                info!("Calendar: unexpected HTTP status {}", resp.status);
+            }
+            Err(e) => {
+                error!("Calendar: fetch failed: {:?}", e);
+            }
+        }
+
+        // Sleep for the configured update interval
+        let interval_mins = config_manager
+            .load_schedule()
+            .map(|s| s.update_interval_minutes)
+            .unwrap_or(10);
+        Timer::after(Duration::from_secs(interval_mins as u64 * 60)).await;
     }
 }

@@ -816,6 +816,7 @@ pub mod server {
                 Ok(resp) => {
                     if resp.status >= 200 && resp.status < 300 {
                         let body_str = resp.body_as_str().unwrap_or("{}");
+                        info!("Device code response: {}", body_str);
                         match crate::services::oauth::parse_device_code_response(body_str) {
                             Ok(device_resp) => {
                                 // Store device_code in NVS for the complete step
@@ -848,6 +849,11 @@ pub mod server {
                             }
                         }
                     } else {
+                        let body_str = resp.body_as_str().unwrap_or("(non-utf8)");
+                        error!(
+                            "Google device code error ({}): {}",
+                            resp.status, body_str
+                        );
                         let mut json: String<256> = String::new();
                         use core::fmt::Write;
                         let _ = write!(
@@ -913,6 +919,10 @@ pub mod server {
             };
 
             // Build token poll request
+            info!("OAuth poll: client_id len={}, client_secret len={}, device_code len={}",
+                google_config.client_id.len(),
+                google_config.client_secret.len(),
+                device_code.len());
             let body = crate::services::oauth::build_token_poll_body(
                 google_config.client_id.as_str(),
                 google_config.client_secret.as_str(),
