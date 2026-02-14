@@ -8,7 +8,9 @@
 
 set -euo pipefail
 
-CALENDAR_URL="https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=2&fields=items(summary,start,end,location)"
+NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+EVENTS_URL="https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=10&fields=items(summary,start,end,location)&timeZone=Asia/Jerusalem&timeMin=${NOW}"
+CALENDAR_LIST_URL="https://www.googleapis.com/calendar/v3/users/me/calendarList"
 
 # Load .env if present
 if [[ -f .env ]]; then
@@ -46,13 +48,28 @@ refresh_token() {
 
 fetch_events() {
     local token="$1"
-    echo "GET $CALENDAR_URL"
+    echo "GET $EVENTS_URL"
     echo "Authorization: Bearer ${token:0:10}...${token: -4}"
     echo ""
 
     http_code=$(curl -s -o /tmp/cal_response.json -w "%{http_code}" \
         -H "Authorization: Bearer ${token}" \
-        "$CALENDAR_URL")
+        "$EVENTS_URL")
+
+    echo "HTTP $http_code"
+    python3 -m json.tool /tmp/cal_response.json 2>/dev/null || cat /tmp/cal_response.json
+    rm -f /tmp/cal_response.json
+}
+
+list_calendars() {
+    local token="$1"
+    echo "GET $CALENDAR_LIST_URL"
+    echo "Authorization: Bearer ${token:0:10}...${token: -4}"
+    echo ""
+
+    http_code=$(curl -s -o /tmp/cal_response.json -w "%{http_code}" \
+        -H "Authorization: Bearer ${token}" \
+        "$CALENDAR_LIST_URL")
 
     echo "HTTP $http_code"
     python3 -m json.tool /tmp/cal_response.json 2>/dev/null || cat /tmp/cal_response.json
@@ -62,17 +79,22 @@ fetch_events() {
 # Parse arguments
 if [[ $# -lt 1 ]]; then
     echo "Usage:"
-    echo "  $0 <access_token>          # Test calendar fetch"
-    echo "  $0 --refresh <refresh_token> # Refresh token, then fetch"
+    echo "  $0 <access_token>              # Fetch upcoming events"
+    echo "  $0 --list <access_token>        # List all calendars"
+    echo "  $0 --refresh <refresh_token>    # Refresh token, then fetch"
     exit 1
 fi
 
-if [[ "$1" == "--refresh" ]]; then
-    if [[ $# -lt 2 ]]; then
-        echo "Error: --refresh requires a refresh token argument"
-        exit 1
-    fi
-    refresh_token "$2"
-else
-    fetch_events "$1"
-fi
+case "$1" in
+    --refresh)
+        [[ $# -lt 2 ]] && { echo "Error: --refresh requires a refresh token"; exit 1; }
+        refresh_token "$2"
+        ;;
+    --list)
+        [[ $# -lt 2 ]] && { echo "Error: --list requires an access token"; exit 1; }
+        list_calendars "$2"
+        ;;
+    *)
+        fetch_events "$1"
+        ;;
+esac

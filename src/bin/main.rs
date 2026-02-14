@@ -27,6 +27,10 @@ type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 3>
 static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
+// Synced time from SNTP (set once after DHCP, read by main loop for display)
+static SNTP_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
+    CriticalSectionMutex::new(RefCell::new(None));
+
 // Network stack imports
 use embassy_net::{
     Config as NetConfig, Ipv4Address, Ipv4Cidr, Stack, StackResources, StaticConfigV4,
@@ -213,6 +217,23 @@ async fn main(spawner: Spawner) {
             let ip_addr = ip_config.address.address();
             info!("DHCP assigned IP: {}", ip_addr);
 
+            // Sync time via SNTP
+            match esp_ink_dashboard::network::sntp::sync_time(*stack_ref).await {
+                Ok(time) => {
+                    let local = time.to_jerusalem();
+                    info!(
+                        "SNTP synced: {}-{:02}-{:02} {:02}:{:02} (Jerusalem)",
+                        local.year, local.month, local.day, local.hour, local.minute
+                    );
+                    SNTP_TIME.lock(|cell| {
+                        *cell.borrow_mut() = Some(time);
+                    });
+                }
+                Err(e) => {
+                    info!("SNTP sync failed: {}, continuing without clock", e);
+                }
+            }
+
             // Determine boot state: STA complete or STA incomplete
             let setup_complete = config_manager.is_setup_complete();
 
@@ -337,6 +358,17 @@ async fn main(spawner: Spawner) {
                 // Check if we have calendar data to render
                 let events: Option<CalendarEvents> =
                     CALENDAR_DATA.lock(|cell| cell.borrow().clone());
+
+                // Format current time for display header
+                let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+                let mut date_str = heapless::String::<32>::new();
+                let mut time_str = heapless::String::<8>::new();
+                if let Some(t) = sntp {
+                    let local = t.to_jerusalem();
+                    local.format_date(&mut date_str);
+                    local.format_time(&mut time_str);
+                }
+
                 {
                     let buf = display.display_buffer_mut();
                     let mut renderer = Renderer::new(
@@ -345,7 +377,13 @@ async fn main(spawner: Spawner) {
                         weact_studio_epd::Color::White,
                     );
                     if let Some(ref events) = events {
-                        screens::render_dashboard(&mut renderer, "E-Ink Dashboard", "", events, "");
+                        screens::render_dashboard(
+                            &mut renderer,
+                            date_str.as_str(),
+                            time_str.as_str(),
+                            events,
+                            time_str.as_str(),
+                        );
                     } else {
                         screens::render_dashboard_ready(&mut renderer);
                     }
@@ -444,20 +482,28 @@ async fn calendar_fetch_task(
 
         let access_token = google_config.access_token.as_ref().unwrap();
 
-        // Log token prefix+suffix so user can verify and use with test_credentials.sh
-        let token_str = access_token.as_str();
-        let token_len = token_str.len();
-        if token_len > 14 {
-            info!(
-                "Calendar: using token {}...{} (len={})",
-                &token_str[..10],
-                &token_str[token_len - 4..],
-                token_len
-            );
-        }
+        // Log full token so user can copy it for test_credentials.sh
+        info!("Calendar: access_token={}", access_token.as_str());
 
-        // Build the events URL (no timeMin for now — server defaults to current time)
-        let url = google_calendar::build_events_url("", 2);
+        // Build timeMin from SNTP clock so we only get future events
+        let time_min = {
+            let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+            if let Some(t) = sntp {
+                let local = t.to_jerusalem();
+                let mut s = heapless::String::<32>::new();
+                let _ = core::fmt::Write::write_fmt(
+                    &mut s,
+                    format_args!(
+                        "{}-{:02}-{:02}T{:02}:{:02}:00+02:00",
+                        local.year, local.month, local.day, local.hour, local.minute
+                    ),
+                );
+                s
+            } else {
+                heapless::String::new()
+            }
+        };
+        let url = google_calendar::build_events_url(time_min.as_str(), google_calendar::MAX_RESULTS);
 
         let mut auth_value: heapless::String<600> = heapless::String::new();
         let _ = auth_value.push_str("Bearer ");

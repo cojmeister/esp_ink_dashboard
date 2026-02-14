@@ -9,8 +9,10 @@ use crate::services::oauth::extract_json_string;
 use heapless::{String, Vec};
 
 /// Google Calendar API base URL
-const CALENDAR_EVENTS_URL: &str =
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+const CALENDAR_EVENTS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+
+/// Maximum number of events to fetch per request
+pub const MAX_RESULTS: u8 = 5;
 
 /// Build the full URL for fetching upcoming events.
 ///
@@ -29,14 +31,23 @@ pub fn build_events_url(time_min: &str, max_results: u8) -> String<512> {
     // Request only the fields we need — shrinks response from ~5KB to ~500B
     let _ = url.push_str("&fields=items(summary,start,end,location)");
 
+    // Force Jerusalem timezone so times in the response match local wall clock
+    let _ = url.push_str("&timeZone=Asia/Jerusalem");
+
     if !time_min.is_empty() {
         let _ = url.push_str("&timeMin=");
         // URL-encode the timestamp (colons and plus signs)
         for c in time_min.chars() {
             match c {
-                ':' => { let _ = url.push_str("%3A"); }
-                '+' => { let _ = url.push_str("%2B"); }
-                _ => { let _ = url.push(c); }
+                ':' => {
+                    let _ = url.push_str("%3A");
+                }
+                '+' => {
+                    let _ = url.push_str("%2B");
+                }
+                _ => {
+                    let _ = url.push(c);
+                }
             }
         }
     }
@@ -159,8 +170,7 @@ fn parse_single_event(json: &str) -> Option<CalendarEvent> {
     let start_time = extract_event_time(json, "start");
     let end_time = extract_event_time(json, "end");
 
-    let location = extract_json_string(json, "location")
-        .and_then(|loc| String::try_from(loc).ok());
+    let location = extract_json_string(json, "location").and_then(|loc| String::try_from(loc).ok());
 
     Some(CalendarEvent {
         title,
