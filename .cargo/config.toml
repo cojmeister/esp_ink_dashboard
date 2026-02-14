@@ -3,15 +3,15 @@ runner = "espflash flash --monitor --log-format defmt --partition-table partitio
 rustflags = ["-C", "force-frame-pointers"]
 
 [env]
-DEFMT_LOG="info"
+DEFMT_LOG = "debug"
 # WiFi buffer config for ESP32-C6 (matches working commit 26c1f80):
 # esp-wifi's esp-alloc feature routes blob malloc through the global allocator,
 # so these buffers come from the 208KB heap.
 # 5/16/16/4 is the proven working config. Defaults (10/32/32/6) add ~8KB heap pressure.
-ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM="5"
-ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM="16"
-ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM="16"
-ESP_WIFI_CONFIG_RX_BA_WIN="4"
+ESP_WIFI_CONFIG_STATIC_RX_BUF_NUM = "5"
+ESP_WIFI_CONFIG_DYNAMIC_RX_BUF_NUM = "16"
+ESP_WIFI_CONFIG_DYNAMIC_TX_BUF_NUM = "16"
+ESP_WIFI_CONFIG_RX_BA_WIN = "4"
 
 [alias]
 # Note: Cannot override built-in 'test' command with alias

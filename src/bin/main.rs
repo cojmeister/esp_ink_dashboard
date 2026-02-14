@@ -479,6 +479,16 @@ async fn calendar_fetch_task(
                 match google_calendar::parse_events_response(body_str) {
                     Ok(events) => {
                         info!("Calendar: fetched {} events", events.len());
+                        for (i, ev) in events.iter().enumerate() {
+                            defmt::debug!(
+                                "  event[{}]: title={} start={} end={} location={}",
+                                i,
+                                ev.title.as_str(),
+                                ev.start_time.as_str(),
+                                ev.end_time.as_str(),
+                                ev.location.as_ref().map(|l| l.as_str()).unwrap_or("(none)")
+                            );
+                        }
                         CALENDAR_DATA.lock(|cell| {
                             *cell.borrow_mut() = Some(events);
                         });
