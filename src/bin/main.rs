@@ -12,8 +12,10 @@ use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::CriticalSectionMutex;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
+use esp_hal::rtc_cntl::Rtc;
 use esp_hal::timer::timg::TimerGroup;
 use esp_ink_dashboard::network::WiFiManager;
+use esp_ink_dashboard::power;
 use esp_ink_dashboard::storage::ConfigManager;
 use esp_ink_dashboard::web::server::{DisplayChannel, WebServer};
 use esp_ink_dashboard::web::ServerMode;
@@ -65,6 +67,12 @@ esp_bootloader_esp_idf::esp_app_desc!();
 async fn main(spawner: Spawner) {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::_160MHz);
     let peripherals = esp_hal::init(config);
+
+    // Create Rtc for deep sleep support
+    let mut rtc = Rtc::new(peripherals.LPWR);
+    if power::woke_from_deep_sleep() {
+        info!("Woke from deep sleep");
+    }
 
     // ESP32-C6 has ~512KB unified HP-SRAM (no split dram2_seg like ESP32)
     // 208KB heap (WiFi ~70KB + TLS ~31KB + display ~15KB + headroom ~72KB);
@@ -407,6 +415,35 @@ async fn main(spawner: Spawner) {
                 }
                 display.update().expect("Display update failed");
                 info!("Display updated");
+
+                // Check if we should enter deep sleep
+                let sntp_for_sleep = SNTP_TIME.lock(|cell| *cell.borrow());
+                if let Some(t) = sntp_for_sleep {
+                    let local = t.to_jerusalem();
+                    let mut cm = ConfigManager::new().ok();
+                    let schedule = cm
+                        .as_mut()
+                        .and_then(|m| m.load_schedule().ok())
+                        .unwrap_or_default();
+                    let minutes_since_midnight =
+                        (local.hour as u16) * 60 + (local.minute as u16);
+                    if schedule.is_sleep_time(minutes_since_midnight) {
+                        let secs = power::seconds_until_wake(
+                            local.hour,
+                            local.minute,
+                            schedule.sleep_end_hour,
+                            schedule.sleep_end_minute,
+                        );
+                        if secs > 0 {
+                            info!(
+                                "Entering deep sleep for {} hours {} min",
+                                secs / 3600,
+                                (secs % 3600) / 60
+                            );
+                            power::enter_deep_sleep(&mut rtc, secs);
+                        }
+                    }
+                }
             }
             Err(_) => {
                 info!("Heartbeat - system running");
