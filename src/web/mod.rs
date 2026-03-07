@@ -481,7 +481,8 @@ pub mod server {
 
             if let Some(body) = request.split("\r\n\r\n").nth(1) {
                 let mut api_key: Option<String<64>> = None;
-                let mut location: Option<String<64>> = None;
+                let mut lat: Option<String<16>> = None;
+                let mut lon: Option<String<16>> = None;
                 let mut units = TempUnit::Celsius;
 
                 for pair in body.split('&') {
@@ -489,8 +490,10 @@ pub mod server {
                         let decoded = urlencoding_decode(value);
                         if key == "api_key" {
                             api_key = String::try_from(decoded.as_str()).ok();
-                        } else if key == "location" {
-                            location = String::try_from(decoded.as_str()).ok();
+                        } else if key == "lat" {
+                            lat = String::try_from(decoded.as_str()).ok();
+                        } else if key == "lon" {
+                            lon = String::try_from(decoded.as_str()).ok();
                         } else if key == "units" {
                             units = if decoded == "imperial" {
                                 TempUnit::Fahrenheit
@@ -500,6 +503,16 @@ pub mod server {
                         }
                     }
                 }
+
+                let location: Option<String<64>> = if let (Some(lat), Some(lon)) = (lat, lon) {
+                    let mut loc = String::<64>::new();
+                    let _ = loc.push_str(lat.as_str());
+                    let _ = loc.push(',');
+                    let _ = loc.push_str(lon.as_str());
+                    Some(loc)
+                } else {
+                    None
+                };
 
                 if let (Some(api_key), Some(location)) = (api_key, location) {
                     let config = WeatherConfig {

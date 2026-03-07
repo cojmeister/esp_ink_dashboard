@@ -138,13 +138,26 @@
 
     <section>
         <h2>Weather</h2>
-        <form action="/config/weather" method="post">
+        <form id="weather-form" action="/config/weather" method="post">
             <label>API Key:
-                <input type="text" name="api_key" required maxlength="64" placeholder="Your OpenWeather API key">
+                <input type="text" name="api_key" id="weather-api-key" required maxlength="64" placeholder="Your OpenWeather API key">
             </label>
-            <label>Location:
-                <input type="text" name="location" required maxlength="64" placeholder="City name or lat,lon">
-            </label>
+            <fieldset>
+                <legend>Location</legend>
+                <div style="display:flex;gap:8px;margin-bottom:8px">
+                    <input type="text" id="city-input" placeholder="City name" style="flex:1;margin-bottom:0">
+                    <button type="button" onclick="lookupCity()" style="white-space:nowrap">Look up</button>
+                </div>
+                <div id="lookup-result" style="display:none;margin-bottom:10px;padding:6px;font-size:13px"></div>
+                <div style="display:flex;gap:8px">
+                    <label style="flex:1">Latitude:
+                        <input type="number" name="lat" id="weather-lat" required step="0.0001" min="-90" max="90" placeholder="32.0741">
+                    </label>
+                    <label style="flex:1">Longitude:
+                        <input type="number" name="lon" id="weather-lon" required step="0.0001" min="-180" max="180" placeholder="34.7748">
+                    </label>
+                </div>
+            </fieldset>
             <label>Temperature Units:
                 <select name="units">
                     <option value="metric">Celsius</option>
@@ -153,7 +166,33 @@
             </label>
             <button type="submit">Save Weather Settings</button>
         </form>
-        <small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier available)</small>
+        <small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier)</small>
+        <script>
+        function lookupCity() {
+            var city = document.getElementById('city-input').value.trim();
+            var key = document.getElementById('weather-api-key').value.trim();
+            if (!city) { showLookup('Enter a city name', true); return; }
+            if (!key) { showLookup('Enter API key first', true); return; }
+            showLookup('Looking up...', false);
+            fetch('http://api.openweathermap.org/geo/1.0/direct?q=' + encodeURIComponent(city) + '&limit=1&appid=' + key)
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.length === 0) { showLookup('City not found', true); return; }
+                    var loc = data[0];
+                    document.getElementById('weather-lat').value = loc.lat.toFixed(4);
+                    document.getElementById('weather-lon').value = loc.lon.toFixed(4);
+                    showLookup(loc.name + (loc.state ? ', ' + loc.state : '') + ', ' + loc.country, false);
+                })
+                .catch(function() { showLookup('Lookup failed (check API key)', true); });
+        }
+        function showLookup(msg, isError) {
+            var el = document.getElementById('lookup-result');
+            el.style.display = 'block';
+            el.style.background = isError ? '#fff5f5' : '#f0fff0';
+            el.style.borderLeft = '4px solid ' + (isError ? '#dc3545' : '#28a745');
+            el.textContent = msg;
+        }
+        </script>
     </section>
 
     <section>

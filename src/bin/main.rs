@@ -27,6 +27,11 @@ type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 3>
 static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
+// Shared weather data (written by weather fetch task, read by main loop)
+static WEATHER_DATA: CriticalSectionMutex<
+    RefCell<Option<esp_ink_dashboard::services::weather::Weather>>,
+> = CriticalSectionMutex::new(RefCell::new(None));
+
 // Synced time from SNTP (set once after DHCP, read by main loop for display)
 static SNTP_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
     CriticalSectionMutex::new(RefCell::new(None));
@@ -279,6 +284,12 @@ async fn main(spawner: Spawner) {
                 .spawn(tasks_fetch_task(stack_ref))
                 .unwrap();
             info!("Tasks fetch task spawned");
+
+            // Spawn weather fetch task (staggered further to avoid concurrent TLS)
+            spawner
+                .spawn(weather_fetch_task(stack_ref, &DISPLAY_CHANNEL))
+                .unwrap();
+            info!("Weather fetch task spawned");
         }
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
@@ -732,6 +743,123 @@ async fn tasks_fetch_task(stack: &'static Stack<'static>) {
             }
         }
 
+        let interval_mins = config_manager
+            .load_schedule()
+            .map(|s| s.update_interval_minutes)
+            .unwrap_or(10);
+        Timer::after(Duration::from_secs(interval_mins as u64 * 60)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn weather_fetch_task(
+    stack: &'static Stack<'static>,
+    display_channel: &'static DisplayChannel,
+) {
+    use esp_ink_dashboard::network::HttpClient;
+    use esp_ink_dashboard::services::weather;
+
+    // Stagger: 30s after boot (calendar=10s, tasks=20s)
+    Timer::after(Duration::from_secs(30)).await;
+
+    loop {
+        let mut config_manager = match ConfigManager::new() {
+            Ok(cm) => cm,
+            Err(_) => {
+                info!("Weather: failed to init ConfigManager, retrying...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let weather_config = match config_manager.load_weather() {
+            Ok(c) if c.is_valid() => c,
+            _ => {
+                info!("Weather: no API key/location configured, waiting...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let api_key = weather_config.api_key.as_str();
+        let location = weather_config.location.as_str();
+
+        info!(
+            "Weather: fetching, heap free={}",
+            esp_alloc::HEAP.free()
+        );
+
+        // 1. Fetch current weather
+        let current_url = weather::build_current_url(location, api_key);
+        let mut http_client = HttpClient::new(stack);
+        let current_result = http_client.get(current_url.as_str(), &[]).await;
+
+        let mut weather_data = match current_result {
+            Ok(resp) if resp.status == 200 => {
+                let body = resp.body_as_str().unwrap_or("{}");
+                match weather::parse_current_response(body) {
+                    Ok(w) => {
+                        info!(
+                            "Weather: {}C, {}, humidity {}%",
+                            w.temperature,
+                            w.condition.as_str(),
+                            w.humidity
+                        );
+                        w
+                    }
+                    Err(_) => {
+                        let snippet_len = body.len().min(200);
+                        error!(
+                            "Weather: current parse failed, body[..{}]: {}",
+                            snippet_len,
+                            &body[..snippet_len]
+                        );
+                        Timer::after(Duration::from_secs(60)).await;
+                        continue;
+                    }
+                }
+            }
+            Ok(resp) => {
+                error!("Weather: current HTTP {}", resp.status);
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+            Err(e) => {
+                error!("Weather: current network error: {:?}", e);
+                Timer::after(Duration::from_secs(15)).await;
+                continue;
+            }
+        };
+
+        // 2. Fetch forecast (sequential to avoid concurrent TLS)
+        let forecast_url = weather::build_forecast_url(location, api_key);
+        let mut http_client2 = HttpClient::new(stack);
+        let forecast_result = http_client2.get(forecast_url.as_str(), &[]).await;
+
+        match forecast_result {
+            Ok(resp) if resp.status == 200 => {
+                let body = resp.body_as_str().unwrap_or("{}");
+                weather::update_weather_from_forecast(&mut weather_data, body);
+                info!(
+                    "Weather: forecast min={}C max={}C pop={}%",
+                    weather_data.temp_min, weather_data.temp_max, weather_data.pop_percent
+                );
+            }
+            Ok(resp) => {
+                error!("Weather: forecast HTTP {}", resp.status);
+            }
+            Err(e) => {
+                error!("Weather: forecast network error: {:?}", e);
+            }
+        }
+
+        // 3. Store and signal display
+        WEATHER_DATA.lock(|cell| {
+            *cell.borrow_mut() = Some(weather_data);
+        });
+        display_channel.send(()).await;
+
+        // 4. Sleep for configured interval
         let interval_mins = config_manager
             .load_schedule()
             .map(|s| s.update_interval_minutes)

@@ -4,7 +4,7 @@
 /// Data is stored in a dedicated flash sector and persists across reboots.
 ///
 /// Implementation details:
-/// - Uses a single 4KB flash sector starting at offset 0x9000 (NVS partition)
+/// - Uses up to 16KB of the NVS partition starting at offset 0x9000
 /// - Simple format: [magic:4][entries_count:2][entries...]
 /// - Each entry: [key_len:1][key:15][value_len:2][value:512]
 /// - Maximum 50 entries per sector
@@ -22,6 +22,7 @@ extern crate alloc;
 
 // Flash layout constants
 const FLASH_SECTOR_SIZE: usize = 4096; // 4KB sector
+const STORAGE_SIZE: usize = FLASH_SECTOR_SIZE * 4; // 16KB — full NVS partition
 const STORAGE_OFFSET: u32 = 0x9000; // NVS partition offset from partitions.csv
 const MAGIC: u32 = 0x4E565332; // "NVS2" magic number
 const MAX_ENTRIES: usize = 50;
@@ -112,9 +113,9 @@ impl FlashStorage {
 
     /// Format the storage (erase all data)
     fn format(&mut self) -> Result<(), StorageError> {
-        // Erase the sector
+        // Erase the full NVS partition (4 sectors)
         self.storage
-            .erase(STORAGE_OFFSET, STORAGE_OFFSET + FLASH_SECTOR_SIZE as u32)
+            .erase(STORAGE_OFFSET, STORAGE_OFFSET + STORAGE_SIZE as u32)
             .map_err(|_| StorageError::FlashError)?;
 
         // Write magic and zero entry count
@@ -282,9 +283,15 @@ impl FlashStorage {
             return Err(StorageError::StorageFull);
         }
 
-        // Erase sector
+        // Guard against writing past the partition boundary
+        let total_size = Self::HEADER_SIZE + entries.len() * Self::ENTRY_SIZE;
+        if total_size > STORAGE_SIZE {
+            return Err(StorageError::StorageFull);
+        }
+
+        // Erase the full NVS partition (4 sectors)
         self.storage
-            .erase(STORAGE_OFFSET, STORAGE_OFFSET + FLASH_SECTOR_SIZE as u32)
+            .erase(STORAGE_OFFSET, STORAGE_OFFSET + STORAGE_SIZE as u32)
             .map_err(|_| StorageError::FlashError)?;
 
         // Write header
