@@ -1698,32 +1698,32 @@ If new firmware fails to boot:
 - ✅ 55 host tests passing
 
 ### Week 7-8: APIs
-- ✅ OAuth2 implementation
-- ✅ Google Calendar integration
-- ✅ Google Tasks integration
-- ✅ Real data displays on dashboard
+- ✅ OAuth2 implementation (device code flow)
+- ✅ Google Calendar integration (fetching + display)
+- ⬜ Google Tasks integration (not implemented)
+- ✅ Calendar data displays on dashboard
 
 ### Week 9: Weather & Commute
-- ✅ OpenWeather integration
-- ✅ Weather displays
-- ✅ Commute integration (if available)
+- ⬜ OpenWeather integration (struct exists, no API calls)
+- ⬜ Weather displays
+- ⬜ Commute integration (not implemented)
 
 ### Week 10: Power Management
-- ✅ Update scheduler
-- ✅ Deep sleep implementation
-- ✅ Full update cycle working
+- ⬜ Update scheduler (basic loop only, no smart scheduling)
+- ⬜ Deep sleep implementation (power/mod.rs empty)
+- ⬜ Full update cycle working
 
 ### Week 11: OTA
 - ✅ Partition configuration
-- ✅ OTA handler
-- ✅ Web upload interface
-- ✅ OTA updates functional
+- ⬜ OTA handler (ota/mod.rs empty)
+- ⬜ Web upload interface (handler exists but not wired to OTA)
+- ⬜ OTA updates functional
 
 ### Week 12: Testing & Docs
-- ✅ All tests passing
-- ✅ Stability testing complete
-- ✅ Documentation complete
-- ✅ **Project complete!**
+- ✅ 55 host tests passing
+- ⬜ Stability testing
+- ⬜ Documentation
+- ⬜ **Project complete**
 
 ---
 
