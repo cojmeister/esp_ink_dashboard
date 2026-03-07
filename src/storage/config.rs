@@ -163,8 +163,6 @@ pub struct ScheduleConfig {
     pub sleep_start_minute: u8,
     pub sleep_end_hour: u8,
     pub sleep_end_minute: u8,
-    pub commute_check_hour: u8,
-    pub commute_check_minute: u8,
 }
 
 impl Default for ScheduleConfig {
@@ -175,8 +173,6 @@ impl Default for ScheduleConfig {
             sleep_start_minute: 0,
             sleep_end_hour: 8,
             sleep_end_minute: 0,
-            commute_check_hour: 16,
-            commute_check_minute: 30,
         }
     }
 }
@@ -189,8 +185,6 @@ impl ScheduleConfig {
             && self.sleep_start_minute < 60
             && self.sleep_end_hour < 24
             && self.sleep_end_minute < 60
-            && self.commute_check_hour < 24
-            && self.commute_check_minute < 60
     }
 
     /// Get sleep start time in minutes since midnight
@@ -201,11 +195,6 @@ impl ScheduleConfig {
     /// Get sleep end time in minutes since midnight
     pub fn sleep_end_minutes(&self) -> u16 {
         (self.sleep_end_hour as u16) * 60 + (self.sleep_end_minute as u16)
-    }
-
-    /// Get commute check time in minutes since midnight
-    pub fn commute_check_minutes(&self) -> u16 {
-        (self.commute_check_hour as u16) * 60 + (self.commute_check_minute as u16)
     }
 
     /// Check if given time (in minutes since midnight) is within sleep window
@@ -223,44 +212,6 @@ impl ScheduleConfig {
     }
 }
 
-/// Commute tracking configuration
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "embedded", derive(defmt::Format))]
-pub struct CommuteConfig {
-    pub enabled: bool,
-    pub origin: String<128>,
-    pub destination: String<128>,
-}
-
-impl Default for CommuteConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            origin: String::new(),
-            destination: String::new(),
-        }
-    }
-}
-
-impl CommuteConfig {
-    /// Create a new commute configuration
-    pub fn new(origin: &str, destination: &str) -> Result<Self, ()> {
-        Ok(Self {
-            enabled: true,
-            origin: String::try_from(origin).map_err(|_| ())?,
-            destination: String::try_from(destination).map_err(|_| ())?,
-        })
-    }
-
-    /// Check if configuration is valid
-    pub fn is_valid(&self) -> bool {
-        if !self.enabled {
-            return true;
-        }
-        !self.origin.is_empty() && !self.destination.is_empty()
-    }
-}
-
 /// Display layout configuration
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "embedded", derive(defmt::Format))]
@@ -268,7 +219,6 @@ pub struct LayoutConfig {
     pub show_calendar: bool,
     pub show_tasks: bool,
     pub show_weather: bool,
-    pub show_commute: bool,
     pub max_calendar_events: u8,
     pub max_tasks: u8,
 }
@@ -279,7 +229,6 @@ impl Default for LayoutConfig {
             show_calendar: true,
             show_tasks: true,
             show_weather: true,
-            show_commute: true,
             max_calendar_events: 5,
             max_tasks: 7,
         }
@@ -346,7 +295,6 @@ mod tests {
         // Test sleep time calculations
         assert_eq!(config.sleep_start_minutes(), 19 * 60); // 19:00 = 1140 minutes
         assert_eq!(config.sleep_end_minutes(), 8 * 60); // 08:00 = 480 minutes
-        assert_eq!(config.commute_check_minutes(), 16 * 60 + 30); // 16:30 = 990 minutes
     }
 
     #[test]
@@ -363,17 +311,6 @@ mod tests {
         assert!(!config.is_sleep_time(8 * 60)); // 08:00
         assert!(!config.is_sleep_time(12 * 60)); // 12:00
         assert!(!config.is_sleep_time(18 * 60 + 59)); // 18:59
-    }
-
-    #[test]
-    fn test_commute_config() {
-        let config = CommuteConfig::new("Work", "Home").unwrap();
-        assert!(config.enabled);
-        assert!(config.is_valid());
-
-        let disabled_config = CommuteConfig::default();
-        assert!(!disabled_config.enabled);
-        assert!(disabled_config.is_valid()); // Valid even when disabled
     }
 
     #[test]

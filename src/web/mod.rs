@@ -6,7 +6,7 @@
 
 use crate::network::ScannedNetwork;
 use crate::storage::{
-    CommuteConfig, ConfigManager, GoogleConfig, LayoutConfig, ScheduleConfig, TempUnit,
+    ConfigManager, GoogleConfig, LayoutConfig, ScheduleConfig, TempUnit,
     WeatherConfig, WiFiConfig,
 };
 
@@ -215,8 +215,6 @@ pub mod server {
                         self.handle_weather_config(socket, request).await?;
                     } else if request.starts_with("POST /config/schedule") {
                         self.handle_schedule_config(socket, request).await?;
-                    } else if request.starts_with("POST /config/commute") {
-                        self.handle_commute_config(socket, request).await?;
                     } else if request.starts_with("POST /config/layout") {
                         self.handle_layout_config(socket, request).await?;
                     } else if request.starts_with("POST /oauth/start") {
@@ -577,12 +575,6 @@ pub mod server {
                                     config.sleep_end_minute = m;
                                 }
                             }
-                            "commute_time" => {
-                                if let Some((h, m)) = parse_time(&decoded) {
-                                    config.commute_check_hour = h;
-                                    config.commute_check_minute = m;
-                                }
-                            }
                             _ => {}
                         }
                     }
@@ -609,65 +601,6 @@ pub mod server {
             Ok(())
         }
 
-        async fn handle_commute_config(
-            &mut self,
-            socket: &mut TcpSocket<'_>,
-            request: &str,
-        ) -> Result<(), embassy_net::tcp::Error> {
-            info!("Handling commute config");
-
-            if let Some(body) = request.split("\r\n\r\n").nth(1) {
-                // Checkboxes: absent = unchecked (false)
-                let mut enabled = false;
-                let mut origin: String<128> = String::new();
-                let mut destination: String<128> = String::new();
-
-                for pair in body.split('&') {
-                    if let Some((key, value)) = pair.split_once('=') {
-                        let decoded = urlencoding_decode(value);
-                        match key {
-                            "enabled" => {
-                                enabled = decoded == "1" || decoded == "on";
-                            }
-                            "origin" => {
-                                origin = String::try_from(decoded.as_str()).unwrap_or_default();
-                            }
-                            "destination" => {
-                                destination =
-                                    String::try_from(decoded.as_str()).unwrap_or_default();
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-
-                let config = CommuteConfig {
-                    enabled,
-                    origin,
-                    destination,
-                };
-
-                match self.config_manager.save_commute(&config) {
-                    Ok(_) => {
-                        info!("Commute config saved");
-                        let _ = self.config_manager.mark_setup_complete();
-                        self.display_channel.try_send(()).ok();
-                        self.send_success_response(socket, "Commute configuration saved!")
-                            .await?;
-                    }
-                    Err(_) => {
-                        error!("Failed to save commute config");
-                        self.send_error_response(socket, "Failed to save configuration")
-                            .await?;
-                    }
-                }
-            } else {
-                self.send_error_response(socket, "Invalid request").await?;
-            }
-
-            Ok(())
-        }
-
         async fn handle_layout_config(
             &mut self,
             socket: &mut TcpSocket<'_>,
@@ -680,7 +613,6 @@ pub mod server {
                 let mut show_calendar = false;
                 let mut show_tasks = false;
                 let mut show_weather = false;
-                let mut show_commute = false;
                 let mut max_calendar_events: u8 = 5;
                 let mut max_tasks: u8 = 7;
 
@@ -696,9 +628,6 @@ pub mod server {
                             }
                             "show_weather" => {
                                 show_weather = decoded == "1" || decoded == "on";
-                            }
-                            "show_commute" => {
-                                show_commute = decoded == "1" || decoded == "on";
                             }
                             "max_calendar" => {
                                 if let Ok(val) = decoded.parse::<u8>() {
@@ -719,7 +648,6 @@ pub mod server {
                     show_calendar,
                     show_tasks,
                     show_weather,
-                    show_commute,
                     max_calendar_events,
                     max_tasks,
                 };

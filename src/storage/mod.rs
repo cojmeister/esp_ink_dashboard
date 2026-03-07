@@ -21,7 +21,6 @@ pub struct ConfigManager {
     google_cache: Option<GoogleConfig>,
     weather_cache: Option<WeatherConfig>,
     schedule_cache: Option<ScheduleConfig>,
-    commute_cache: Option<CommuteConfig>,
     layout_cache: Option<LayoutConfig>,
 }
 
@@ -34,7 +33,6 @@ impl ConfigManager {
             google_cache: None,
             weather_cache: None,
             schedule_cache: None,
-            commute_cache: None,
             layout_cache: None,
         })
     }
@@ -194,17 +192,12 @@ impl ConfigManager {
         let sleep_start_minute = self.storage.read_u8("sched_slp_sm").unwrap_or(0);
         let sleep_end_hour = self.storage.read_u8("sched_slp_eh").unwrap_or(8);
         let sleep_end_minute = self.storage.read_u8("sched_slp_em").unwrap_or(0);
-        let commute_check_hour = self.storage.read_u8("sched_com_h").unwrap_or(16);
-        let commute_check_minute = self.storage.read_u8("sched_com_m").unwrap_or(30);
-
         let config = ScheduleConfig {
             update_interval_minutes,
             sleep_start_hour,
             sleep_start_minute,
             sleep_end_hour,
             sleep_end_minute,
-            commute_check_hour,
-            commute_check_minute,
         };
 
         // Update cache
@@ -229,61 +222,9 @@ impl ConfigManager {
             .write_u8("sched_slp_eh", config.sleep_end_hour)?;
         self.storage
             .write_u8("sched_slp_em", config.sleep_end_minute)?;
-        self.storage
-            .write_u8("sched_com_h", config.commute_check_hour)?;
-        self.storage
-            .write_u8("sched_com_m", config.commute_check_minute)?;
 
         // Update cache
         self.schedule_cache = Some(*config);
-
-        Ok(())
-    }
-
-    /// Load Commute configuration
-    pub fn load_commute(&mut self) -> Result<CommuteConfig, StorageError> {
-        // Check cache first
-        if let Some(ref config) = self.commute_cache {
-            return Ok(config.clone());
-        }
-
-        // Load from storage (with defaults as fallback)
-        let enabled = self.storage.read_u8("commute_en").unwrap_or(0) != 0;
-        let origin = self
-            .storage
-            .read_string::<128>("commute_orig")
-            .unwrap_or(String::new());
-        let destination = self
-            .storage
-            .read_string::<128>("commute_dest")
-            .unwrap_or(String::new());
-
-        let config = CommuteConfig {
-            enabled,
-            origin,
-            destination,
-        };
-
-        // Update cache
-        self.commute_cache = Some(config.clone());
-
-        Ok(config)
-    }
-
-    /// Save Commute configuration
-    pub fn save_commute(&mut self, config: &CommuteConfig) -> Result<(), StorageError> {
-        if !config.is_valid() {
-            return Err(StorageError::InvalidParameter);
-        }
-
-        self.storage
-            .write_u8("commute_en", if config.enabled { 1 } else { 0 })?;
-        self.storage.write_string("commute_orig", &config.origin)?;
-        self.storage
-            .write_string("commute_dest", &config.destination)?;
-
-        // Update cache
-        self.commute_cache = Some(config.clone());
 
         Ok(())
     }
@@ -299,7 +240,6 @@ impl ConfigManager {
         let show_calendar = self.storage.read_u8("layout_cal").unwrap_or(1) != 0;
         let show_tasks = self.storage.read_u8("layout_task").unwrap_or(1) != 0;
         let show_weather = self.storage.read_u8("layout_wea").unwrap_or(1) != 0;
-        let show_commute = self.storage.read_u8("layout_com").unwrap_or(1) != 0;
         let max_calendar_events = self.storage.read_u8("layout_maxcal").unwrap_or(5);
         let max_tasks = self.storage.read_u8("layout_maxtsk").unwrap_or(7);
 
@@ -307,7 +247,6 @@ impl ConfigManager {
             show_calendar,
             show_tasks,
             show_weather,
-            show_commute,
             max_calendar_events,
             max_tasks,
         };
@@ -330,8 +269,6 @@ impl ConfigManager {
             .write_u8("layout_task", if config.show_tasks { 1 } else { 0 })?;
         self.storage
             .write_u8("layout_wea", if config.show_weather { 1 } else { 0 })?;
-        self.storage
-            .write_u8("layout_com", if config.show_commute { 1 } else { 0 })?;
         self.storage
             .write_u8("layout_maxcal", config.max_calendar_events)?;
         self.storage.write_u8("layout_maxtsk", config.max_tasks)?;
@@ -378,7 +315,6 @@ impl ConfigManager {
         self.google_cache = None;
         self.weather_cache = None;
         self.schedule_cache = None;
-        self.commute_cache = None;
         self.layout_cache = None;
 
         #[cfg(feature = "embedded")]
@@ -393,7 +329,6 @@ impl ConfigManager {
         self.google_cache = None;
         self.weather_cache = None;
         self.schedule_cache = None;
-        self.commute_cache = None;
         self.layout_cache = None;
     }
 }
@@ -535,8 +470,6 @@ mod tests {
             sleep_start_minute: 30,
             sleep_end_hour: 7,
             sleep_end_minute: 15,
-            commute_check_hour: 17,
-            commute_check_minute: 45,
         };
         manager.save_schedule(&schedule).unwrap();
 
@@ -549,27 +482,6 @@ mod tests {
         assert_eq!(loaded.sleep_start_minute, 30);
         assert_eq!(loaded.sleep_end_hour, 7);
         assert_eq!(loaded.sleep_end_minute, 15);
-        assert_eq!(loaded.commute_check_hour, 17);
-        assert_eq!(loaded.commute_check_minute, 45);
-    }
-
-    #[cfg(feature = "embedded")]
-    #[test]
-    fn test_commute_config_save_and_load() {
-        let mut manager = ConfigManager::new().unwrap();
-        manager.factory_reset().unwrap();
-
-        // Save commute config
-        let commute = CommuteConfig::new("Work Office", "Home").unwrap();
-        manager.save_commute(&commute).unwrap();
-
-        // Clear cache and reload
-        manager.clear_cache();
-        let loaded = manager.load_commute().unwrap();
-
-        assert!(loaded.enabled);
-        assert_eq!(loaded.origin.as_str(), "Work Office");
-        assert_eq!(loaded.destination.as_str(), "Home");
     }
 
     #[cfg(feature = "embedded")]
@@ -583,7 +495,6 @@ mod tests {
             show_calendar: true,
             show_tasks: false,
             show_weather: true,
-            show_commute: false,
             max_calendar_events: 10,
             max_tasks: 5,
         };
@@ -596,7 +507,6 @@ mod tests {
         assert!(loaded.show_calendar);
         assert!(!loaded.show_tasks);
         assert!(loaded.show_weather);
-        assert!(!loaded.show_commute);
         assert_eq!(loaded.max_calendar_events, 10);
         assert_eq!(loaded.max_tasks, 5);
     }

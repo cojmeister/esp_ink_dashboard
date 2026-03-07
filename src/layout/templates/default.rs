@@ -13,7 +13,7 @@
 // │                 │                       │
 // │                 │                       │
 // ├─────────────────────────────────────────┤
-// │ Commute: 25min  │  Updated: 15:30      │ Footer (20px)
+// │                 │  Updated: 15:30      │ Footer (20px)
 // └─────────────────────────────────────────┘
 
 use crate::display::renderer::{truncate_text, FontSize, Renderer, TextAlignment};
@@ -198,26 +198,6 @@ impl DefaultLayout {
         );
 
         let y = Self::FOOTER_Y + 4;
-
-        // Commute info on the left
-        if let Some(ref commute) = data.commute {
-            let mut commute_str = String::<64>::new();
-            if commute.with_traffic_minutes > commute.duration_minutes {
-                let _ = core::fmt::write(
-                    &mut commute_str,
-                    format_args!(
-                        "Commute: {}min ({}min)",
-                        commute.duration_minutes, commute.with_traffic_minutes
-                    ),
-                );
-            } else {
-                let _ = core::fmt::write(
-                    &mut commute_str,
-                    format_args!("Commute: {}min", commute.duration_minutes),
-                );
-            }
-            renderer.draw_text(commute_str.as_str(), Self::PADDING, y, FontSize::Small);
-        }
 
         // Last update time on the right
         let update_time = data.last_update.format_time();

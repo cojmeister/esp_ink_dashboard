@@ -212,33 +212,8 @@
                 </label>
             </fieldset>
 
-            <fieldset>
-                <legend>Commute Check</legend>
-                <label>Check Time:
-                    <input type="time" name="commute_time" value="16:30" required>
-                </label>
-            </fieldset>
-
             <button type="submit">Save Schedule</button>
         </form>
-    </section>
-
-    <section>
-        <h2>Commute Settings</h2>
-        <form action="/config/commute" method="post">
-            <div class="checkbox-label">
-                <input type="checkbox" name="enabled" value="1" id="commute_enabled">
-                <label for="commute_enabled" style="font-weight: normal; margin-bottom: 0;">Enable Commute Display</label>
-            </div>
-            <label>Origin Address:
-                <input type="text" name="origin" maxlength="128" placeholder="1600 Amphitheatre Parkway, Mountain View, CA">
-            </label>
-            <label>Destination Address:
-                <input type="text" name="destination" maxlength="128" placeholder="Home address">
-            </label>
-            <button type="submit">Save Commute Settings</button>
-        </form>
-        <small>Note: Google Maps API may require billing setup</small>
     </section>
 
     <section>
@@ -256,11 +231,6 @@
                 <input type="checkbox" name="show_weather" value="1" id="show_weather" checked>
                 <label for="show_weather" style="font-weight: normal; margin-bottom: 0;">Show Weather</label>
             </div>
-            <div class="checkbox-label">
-                <input type="checkbox" name="show_commute" value="1" id="show_commute" checked>
-                <label for="show_commute" style="font-weight: normal; margin-bottom: 0;">Show Commute Time</label>
-            </div>
-
             <label>Max Calendar Events (1-10):
                 <input type="number" name="max_calendar" min="1" max="10" value="5" required>
             </label>

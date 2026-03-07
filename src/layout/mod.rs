@@ -17,8 +17,6 @@ pub struct DashboardData {
     pub calendar_events: Vec<CalendarEvent, 3>,
     /// Tasks
     pub tasks: Vec<Task, 10>,
-    /// Commute information
-    pub commute: Option<Commute>,
     /// Last update timestamp
     pub last_update: DateTime,
 }
@@ -30,7 +28,6 @@ impl Default for DashboardData {
             weather: None,
             calendar_events: Vec::new(),
             tasks: Vec::new(),
-            commute: None,
             last_update: DateTime::default(),
         }
     }
@@ -138,14 +135,6 @@ pub enum TaskPriority {
     High,
 }
 
-/// Commute information
-#[derive(Debug, Clone)]
-pub struct Commute {
-    pub duration_minutes: u32,
-    pub with_traffic_minutes: u32,
-    pub route_name: String<64>,
-}
-
 /// Layout template trait
 pub trait LayoutTemplate {
     /// Render the dashboard data to the display
@@ -202,7 +191,6 @@ mod tests {
     fn test_dashboard_data_default() {
         let data = DashboardData::default();
         assert!(data.weather.is_none());
-        assert!(data.commute.is_none());
         assert_eq!(data.calendar_events.len(), 0);
         assert_eq!(data.tasks.len(), 0);
     }
