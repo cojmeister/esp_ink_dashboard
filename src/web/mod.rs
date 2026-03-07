@@ -738,86 +738,21 @@ pub mod server {
             &mut self,
             socket: &mut TcpSocket<'_>,
         ) -> Result<(), embassy_net::tcp::Error> {
-            info!("OAuth: starting device code flow");
+            info!("OAuth: generating auth URL");
 
-            // Build device code request body using compile-time credentials
-            let body = crate::services::oauth::build_device_code_body(
+            // Build the authorization URL — no network call needed
+            let auth_url = crate::services::oauth::build_auth_url(
                 crate::services::oauth::GOOGLE_CLIENT_ID,
             );
 
-            // Make HTTPS POST to Google's device code endpoint
-            let mut http_client = crate::network::HttpClient::new(self.stack);
-            let result = http_client
-                .post(
-                    crate::services::oauth::DEVICE_CODE_URL,
-                    &[("Content-Type", "application/x-www-form-urlencoded")],
-                    body.as_bytes(),
-                )
-                .await;
-
-            match result {
-                Ok(resp) => {
-                    if resp.status >= 200 && resp.status < 300 {
-                        let body_str = resp.body_as_str().unwrap_or("{}");
-                        info!("Device code response: {}", body_str);
-                        match crate::services::oauth::parse_device_code_response(body_str) {
-                            Ok(device_resp) => {
-                                // Store device_code in NVS for the complete step
-                                let _ = self.config_manager.storage_mut().write_string(
-                                    "oauth_dc",
-                                    &device_resp.device_code,
-                                );
-
-                                // Return user_code and verification_url as JSON
-                                let mut json: String<512> = String::new();
-                                use core::fmt::Write;
-                                let _ = write!(
-                                    &mut json,
-                                    r#"{{"user_code":"{}","verification_url":"{}","expires_in":{}}}"#,
-                                    device_resp.user_code.as_str(),
-                                    device_resp.verification_url.as_str(),
-                                    device_resp.expires_in
-                                );
-                                self.send_json_response(socket, 200, json.as_str())
-                                    .await?;
-                            }
-                            Err(_) => {
-                                error!("Failed to parse device code response");
-                                self.send_json_response(
-                                    socket,
-                                    500,
-                                    r#"{"error":"Failed to parse Google response"}"#,
-                                )
-                                .await?;
-                            }
-                        }
-                    } else {
-                        let body_str = resp.body_as_str().unwrap_or("(non-utf8)");
-                        error!(
-                            "Google device code error ({}): {}",
-                            resp.status, body_str
-                        );
-                        let mut json: String<256> = String::new();
-                        use core::fmt::Write;
-                        let _ = write!(
-                            &mut json,
-                            r#"{{"error":"Google returned status {}"}}"#,
-                            resp.status
-                        );
-                        self.send_json_response(socket, 502, json.as_str())
-                            .await?;
-                    }
-                }
-                Err(e) => {
-                    error!("OAuth device code request failed: {:?}", e);
-                    self.send_json_response(
-                        socket,
-                        500,
-                        r#"{"error":"HTTPS request failed - check serial log"}"#,
-                    )
-                    .await?;
-                }
-            }
+            let mut json: String<1024> = String::new();
+            use core::fmt::Write;
+            let _ = write!(
+                &mut json,
+                r#"{{"auth_url":"{}"}}"#,
+                auth_url.as_str()
+            );
+            self.send_json_response(socket, 200, json.as_str()).await?;
 
             Ok(())
         }
@@ -825,33 +760,48 @@ pub mod server {
         async fn handle_oauth_complete(
             &mut self,
             socket: &mut TcpSocket<'_>,
-            _request: &str,
+            request: &str,
         ) -> Result<(), embassy_net::tcp::Error> {
-            info!("OAuth: polling for token");
+            info!("OAuth: exchanging authorization code for tokens");
 
-            // Load device_code from NVS
-            let device_code = match self
-                .config_manager
-                .storage_mut()
-                .read_string::<256>("oauth_dc")
-            {
-                Ok(dc) => dc,
-                Err(_) => {
-                    return self
-                        .send_json_response(
-                            socket,
-                            400,
-                            r#"{"error":"No pending authorization. Click Authorize first."}"#,
-                        )
-                        .await;
+            // Parse the authorization code from the POST body (code=...)
+            let code = if let Some(body) = request.split("\r\n\r\n").nth(1) {
+                let mut found_code: Option<String<256>> = None;
+                for pair in body.split('&') {
+                    if let Some((key, value)) = pair.split_once('=') {
+                        if key == "code" {
+                            let decoded = urlencoding_decode(value.trim());
+                            found_code = Some(decoded);
+                        }
+                    }
                 }
+                match found_code {
+                    Some(c) if !c.is_empty() => c,
+                    _ => {
+                        return self
+                            .send_json_response(
+                                socket,
+                                400,
+                                r#"{"error":"Missing authorization code"}"#,
+                            )
+                            .await;
+                    }
+                }
+            } else {
+                return self
+                    .send_json_response(
+                        socket,
+                        400,
+                        r#"{"error":"Invalid request body"}"#,
+                    )
+                    .await;
             };
 
-            // Build token poll request using compile-time credentials
-            let body = crate::services::oauth::build_token_poll_body(
+            // Build token exchange request
+            let body = crate::services::oauth::build_token_exchange_body(
                 crate::services::oauth::GOOGLE_CLIENT_ID,
                 crate::services::oauth::GOOGLE_CLIENT_SECRET,
-                device_code.as_str(),
+                code.as_str(),
             );
 
             // Make HTTPS POST to Google's token endpoint
@@ -867,8 +817,9 @@ pub mod server {
             match result {
                 Ok(resp) => {
                     let body_str = resp.body_as_str().unwrap_or("{}");
+                    info!("Token response status: {}", resp.status);
                     match crate::services::oauth::parse_token_response(body_str) {
-                        Ok(crate::services::oauth::TokenPollResult::Success {
+                        Ok(crate::services::oauth::TokenResult::Success {
                             access_token,
                             refresh_token,
                             expires_in,
@@ -913,43 +864,20 @@ pub mod server {
                                 }
                             }
                         }
-                        Ok(crate::services::oauth::TokenPollResult::Pending) => {
+                        Ok(crate::services::oauth::TokenResult::AccessDenied) => {
                             self.send_json_response(
                                 socket,
                                 200,
-                                r#"{"status":"pending","message":"Waiting for authorization..."}"#,
+                                r#"{"error":"Access was denied"}"#,
                             )
                             .await?;
                         }
-                        Ok(crate::services::oauth::TokenPollResult::SlowDown) => {
-                            self.send_json_response(
-                                socket,
-                                200,
-                                r#"{"status":"slow_down","message":"Please wait longer between checks"}"#,
-                            )
-                            .await?;
-                        }
-                        Ok(crate::services::oauth::TokenPollResult::AccessDenied) => {
-                            self.send_json_response(
-                                socket,
-                                200,
-                                r#"{"status":"denied","message":"Access was denied"}"#,
-                            )
-                            .await?;
-                        }
-                        Ok(crate::services::oauth::TokenPollResult::Expired) => {
-                            self.send_json_response(
-                                socket,
-                                200,
-                                r#"{"status":"expired","message":"Code expired. Click Authorize to restart."}"#,
-                            )
-                            .await?;
-                        }
-                        Ok(crate::services::oauth::TokenPollResult::Error) | Err(_) => {
+                        Ok(crate::services::oauth::TokenResult::Error) | Err(_) => {
+                            error!("Token exchange error: {}", body_str);
                             self.send_json_response(
                                 socket,
                                 500,
-                                r#"{"error":"Failed to parse token response"}"#,
+                                r#"{"error":"Failed to exchange code for tokens"}"#,
                             )
                             .await?;
                         }

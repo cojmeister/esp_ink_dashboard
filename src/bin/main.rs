@@ -273,6 +273,12 @@ async fn main(spawner: Spawner) {
                 .spawn(calendar_fetch_task(stack_ref, &DISPLAY_CHANNEL))
                 .unwrap();
             info!("Calendar fetch task spawned");
+
+            // Spawn tasks fetch task (staggered to avoid concurrent TLS)
+            spawner
+                .spawn(tasks_fetch_task(stack_ref))
+                .unwrap();
+            info!("Tasks fetch task spawned");
         }
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
@@ -572,7 +578,7 @@ async fn calendar_fetch_task(
                         Ok(rr) if rr.status == 200 => {
                             let body = rr.body_as_str().unwrap_or("{}");
                             match oauth::parse_token_response(body) {
-                                Ok(oauth::TokenPollResult::Success {
+                                Ok(oauth::TokenResult::Success {
                                     access_token: new_at,
                                     refresh_token: new_rt,
                                     expires_in,
@@ -592,16 +598,10 @@ async fn calendar_fetch_task(
                                         continue; // retry immediately with new tokens
                                     }
                                 }
-                                Ok(oauth::TokenPollResult::Pending) => {
-                                    error!("Calendar: token refresh returned pending");
-                                }
-                                Ok(oauth::TokenPollResult::AccessDenied) => {
+                                Ok(oauth::TokenResult::AccessDenied) => {
                                     error!("Calendar: token refresh access denied");
                                 }
-                                Ok(oauth::TokenPollResult::Expired) => {
-                                    error!("Calendar: token refresh token expired");
-                                }
-                                Ok(_) => {
+                                Ok(oauth::TokenResult::Error) => {
                                     error!("Calendar: token refresh returned error");
                                 }
                                 Err(_) => {
@@ -635,6 +635,103 @@ async fn calendar_fetch_task(
         }
 
         // Sleep for the configured update interval
+        let interval_mins = config_manager
+            .load_schedule()
+            .map(|s| s.update_interval_minutes)
+            .unwrap_or(10);
+        Timer::after(Duration::from_secs(interval_mins as u64 * 60)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn tasks_fetch_task(stack: &'static Stack<'static>) {
+    use esp_ink_dashboard::network::HttpClient;
+    use esp_ink_dashboard::services::google_tasks;
+
+    // Stagger behind calendar fetch to avoid concurrent TLS handshakes
+    Timer::after(Duration::from_secs(20)).await;
+
+    loop {
+        let mut config_manager = match ConfigManager::new() {
+            Ok(cm) => cm,
+            Err(_) => {
+                info!("Tasks: failed to init ConfigManager, retrying...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let google_config = match config_manager.load_google() {
+            Ok(c) if c.access_token.is_some() => c,
+            _ => {
+                info!("Tasks: no access token yet, waiting...");
+                Timer::after(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+
+        let access_token = google_config.access_token.as_ref().unwrap();
+        let url = google_tasks::build_tasks_url(google_tasks::MAX_RESULTS);
+
+        let mut auth_value: heapless::String<600> = heapless::String::new();
+        let _ = auth_value.push_str("Bearer ");
+        let _ = auth_value.push_str(access_token.as_str());
+
+        info!(
+            "Tasks: fetching, heap free={}",
+            esp_alloc::HEAP.free()
+        );
+
+        let mut http_client = HttpClient::new(stack);
+        let result = http_client
+            .get(url.as_str(), &[("Authorization", auth_value.as_str())])
+            .await;
+
+        match result {
+            Ok(resp) if resp.status == 200 => {
+                let body_str = resp.body_as_str().unwrap_or("{}");
+                match google_tasks::parse_tasks_response(body_str) {
+                    Ok(tasks) => {
+                        info!("Tasks: fetched {} tasks", tasks.len());
+                        for (i, task) in tasks.iter().enumerate() {
+                            info!(
+                                "  task[{}]: title={} due={}",
+                                i,
+                                task.title.as_str(),
+                                task.due_date.as_ref().map(|d| d.as_str()).unwrap_or("(none)")
+                            );
+                        }
+                    }
+                    Err(_) => {
+                        let snippet_len = body_str.len().min(200);
+                        error!(
+                            "Tasks: parse failed, body[..{}]: {}",
+                            snippet_len,
+                            &body_str[..snippet_len]
+                        );
+                    }
+                }
+            }
+            Ok(resp) if resp.status == 401 => {
+                info!("Tasks: 401 unauthorized (token may need tasks.readonly scope)");
+            }
+            Ok(resp) => {
+                let body_str = resp.body_as_str().unwrap_or("");
+                let snippet_len = body_str.len().min(200);
+                error!(
+                    "Tasks: HTTP {}, body[..{}]: {}",
+                    resp.status,
+                    snippet_len,
+                    &body_str[..snippet_len]
+                );
+            }
+            Err(e) => {
+                error!("Tasks: network error: {:?}", e);
+                Timer::after(Duration::from_secs(15)).await;
+                continue;
+            }
+        }
+
         let interval_mins = config_manager
             .load_schedule()
             .map(|s| s.update_interval_minutes)

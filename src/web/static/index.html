@@ -62,56 +62,67 @@
 
     <section>
         <h2>Google Account Authorization</h2>
-        <p style="margin-bottom:15px;color:#555">Authorize access to your Google Calendar:</p>
-        <div id="oauth-status" style="display:none;background:#e8f4f8;padding:15px;border-radius:4px;margin-bottom:15px;">
-            <p><strong>Your code:</strong> <span id="oauth-code" style="font-size:24px;font-family:monospace;color:#007bff;letter-spacing:2px"></span></p>
-            <p>Visit <a id="oauth-url" href="#" target="_blank" style="font-weight:bold"></a> and enter this code.</p>
-            <p style="font-size:12px;color:#777;margin-top:5px">Code expires in <span id="oauth-expires">30</span> minutes</p>
+        <p style="margin-bottom:15px;color:#555">Authorize access to your Google Calendar and Tasks:</p>
+        <div id="oauth-link" style="display:none;background:#e8f4f8;padding:15px;border-radius:4px;margin-bottom:15px;">
+            <p><strong>Step 1:</strong> Click the link below to authorize with Google:</p>
+            <p style="margin:10px 0"><a id="oauth-url" href="#" target="_blank" style="font-weight:bold;word-break:break-all">Authorize with Google</a></p>
+            <p><strong>Step 2:</strong> After authorizing, you'll be redirected to a page that won't load. Copy the <strong>entire URL</strong> from the address bar and paste it below.</p>
+            <p style="font-size:12px;color:#777;margin-top:5px">The URL will look like: <code>http://localhost/?code=4/0Abc...&scope=...</code></p>
+        </div>
+        <div id="oauth-code-form" style="display:none;margin-bottom:15px;">
+            <label>Paste the redirect URL from your address bar:
+                <input type="text" id="oauth-code-input" placeholder="http://localhost/?code=4/0AbC...&scope=..." style="font-family:monospace">
+            </label>
+            <button id="oauth-submit-btn" onclick="oauthSubmit()" style="background:#28a745">Submit</button>
         </div>
         <div id="oauth-result" style="display:none;padding:10px;border-radius:4px;margin-bottom:15px"></div>
         <button id="oauth-start-btn" onclick="oauthStart()">Authorize Google Account</button>
-        <button id="oauth-check-btn" onclick="oauthCheck()" style="display:none;margin-left:10px;background:#28a745">I've Authorized</button>
         <script>
         function oauthStart() {
             var btn = document.getElementById('oauth-start-btn');
-            btn.disabled = true; btn.textContent = 'Requesting code...';
+            btn.disabled = true; btn.textContent = 'Getting auth link...';
             document.getElementById('oauth-result').style.display = 'none';
             fetch('/oauth/start', {method:'POST'}).then(function(r){return r.json()}).then(function(d){
                 btn.disabled = false; btn.textContent = 'Authorize Google Account';
                 if(d.error){
                     showResult(d.error, true);
-                } else {
-                    document.getElementById('oauth-code').textContent = d.user_code;
-                    var url = d.verification_url;
-                    document.getElementById('oauth-url').href = url;
-                    document.getElementById('oauth-url').textContent = url;
-                    document.getElementById('oauth-expires').textContent = Math.round(d.expires_in/60);
-                    document.getElementById('oauth-status').style.display = 'block';
-                    document.getElementById('oauth-check-btn').style.display = 'inline-block';
+                } else if(d.auth_url){
+                    document.getElementById('oauth-url').href = d.auth_url;
+                    document.getElementById('oauth-link').style.display = 'block';
+                    document.getElementById('oauth-code-form').style.display = 'block';
                 }
             }).catch(function(e){
                 btn.disabled = false; btn.textContent = 'Authorize Google Account';
                 showResult('Request failed: ' + e, true);
             });
         }
-        function oauthCheck() {
-            var btn = document.getElementById('oauth-check-btn');
-            btn.disabled = true; btn.textContent = 'Checking...';
-            fetch('/oauth/complete', {method:'POST'}).then(function(r){return r.json()}).then(function(d){
-                btn.disabled = false; btn.textContent = "I've Authorized";
+        function extractCode(input) {
+            input = input.trim();
+            if(input.indexOf('http') === 0 || input.indexOf('localhost') === 0) {
+                var match = input.match(/[?&]code=([^&]+)/);
+                if(match) return decodeURIComponent(match[1]);
+            }
+            return input;
+        }
+        function oauthSubmit() {
+            var raw = document.getElementById('oauth-code-input').value.trim();
+            if(!raw){ showResult('Please paste the redirect URL.', true); return; }
+            var code = extractCode(raw);
+            var btn = document.getElementById('oauth-submit-btn');
+            btn.disabled = true; btn.textContent = 'Exchanging code...';
+            fetch('/oauth/complete', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'code='+encodeURIComponent(code)}).then(function(r){return r.json()}).then(function(d){
+                btn.disabled = false; btn.textContent = 'Submit';
                 if(d.error){
                     showResult(d.error, true);
                 } else if(d.status === 'success'){
                     showResult(d.message, false);
-                    document.getElementById('oauth-status').style.display = 'none';
-                    document.getElementById('oauth-check-btn').style.display = 'none';
-                } else if(d.status === 'pending'){
-                    showResult(d.message + ' Try again in a few seconds.', true);
+                    document.getElementById('oauth-link').style.display = 'none';
+                    document.getElementById('oauth-code-form').style.display = 'none';
                 } else {
-                    showResult(d.message || 'Unknown status', true);
+                    showResult(d.message || 'Unknown error', true);
                 }
             }).catch(function(e){
-                btn.disabled = false; btn.textContent = "I've Authorized";
+                btn.disabled = false; btn.textContent = 'Submit';
                 showResult('Request failed: ' + e, true);
             });
         }
