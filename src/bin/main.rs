@@ -571,24 +571,41 @@ async fn calendar_fetch_task(
                     match refresh_result {
                         Ok(rr) if rr.status == 200 => {
                             let body = rr.body_as_str().unwrap_or("{}");
-                            if let Ok(oauth::TokenPollResult::Success {
-                                access_token: new_at,
-                                refresh_token: new_rt,
-                                expires_in,
-                            }) = oauth::parse_token_response(body)
-                            {
-                                let mut config = google_config.clone();
-                                let rt = if new_rt.is_empty() {
-                                    None
-                                } else {
-                                    Some(new_rt.as_str())
-                                };
-                                if config
-                                    .set_tokens(new_at.as_str(), rt, expires_in, 0)
-                                    .is_ok()
-                                {
-                                    let _ = config_manager.save_google(&config);
-                                    info!("Calendar: tokens refreshed, will fetch next cycle");
+                            match oauth::parse_token_response(body) {
+                                Ok(oauth::TokenPollResult::Success {
+                                    access_token: new_at,
+                                    refresh_token: new_rt,
+                                    expires_in,
+                                }) => {
+                                    let mut config = google_config.clone();
+                                    let rt = if new_rt.is_empty() {
+                                        None
+                                    } else {
+                                        Some(new_rt.as_str())
+                                    };
+                                    if config
+                                        .set_tokens(new_at.as_str(), rt, expires_in, 0)
+                                        .is_ok()
+                                    {
+                                        let _ = config_manager.save_google(&config);
+                                        info!("Calendar: tokens refreshed, retrying fetch now");
+                                        continue; // retry immediately with new tokens
+                                    }
+                                }
+                                Ok(oauth::TokenPollResult::Pending) => {
+                                    error!("Calendar: token refresh returned pending");
+                                }
+                                Ok(oauth::TokenPollResult::AccessDenied) => {
+                                    error!("Calendar: token refresh access denied");
+                                }
+                                Ok(oauth::TokenPollResult::Expired) => {
+                                    error!("Calendar: token refresh token expired");
+                                }
+                                Ok(_) => {
+                                    error!("Calendar: token refresh returned error");
+                                }
+                                Err(_) => {
+                                    error!("Calendar: failed to parse token refresh response");
                                 }
                             }
                         }
