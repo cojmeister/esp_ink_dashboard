@@ -85,16 +85,18 @@ impl<'a> WiFiManager<'a> {
         // 3. We use mem::forget on the Strings to prevent deallocation of static memory
         let (ssid, password) = unsafe {
             // Clear and copy SSID
-            SSID_BUFFER.fill(0);
+            let ssid_buf = &mut *core::ptr::addr_of_mut!(SSID_BUFFER);
+            ssid_buf.fill(0);
             let ssid_bytes = config.ssid.as_bytes();
             let ssid_len = ssid_bytes.len().min(63);
-            SSID_BUFFER[..ssid_len].copy_from_slice(&ssid_bytes[..ssid_len]);
+            ssid_buf[..ssid_len].copy_from_slice(&ssid_bytes[..ssid_len]);
 
             // Clear and copy password
-            PASSWORD_BUFFER.fill(0);
+            let pass_buf = &mut *core::ptr::addr_of_mut!(PASSWORD_BUFFER);
+            pass_buf.fill(0);
             let pass_bytes = config.password.as_bytes();
             let pass_len = pass_bytes.len().min(63);
-            PASSWORD_BUFFER[..pass_len].copy_from_slice(&pass_bytes[..pass_len]);
+            pass_buf[..pass_len].copy_from_slice(&pass_bytes[..pass_len]);
 
             info!(
                 "Using static buffers (SSID len={}, pass len={})",
@@ -104,13 +106,13 @@ impl<'a> WiFiManager<'a> {
             // Create Strings from raw parts pointing to static buffers
             // capacity = 64 (buffer size), length = actual string length
             let ssid = alloc::string::String::from_raw_parts(
-                SSID_BUFFER.as_mut_ptr(),
+                ssid_buf.as_mut_ptr(),
                 ssid_len,
                 64, // capacity matches buffer size
             );
 
             let password =
-                alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), pass_len, 64);
+                alloc::string::String::from_raw_parts(pass_buf.as_mut_ptr(), pass_len, 64);
 
             (ssid, password)
         };
@@ -183,15 +185,17 @@ impl<'a> WiFiManager<'a> {
 
         // Use static buffers for AP SSID (same pattern as STA connect)
         let ssid = unsafe {
-            SSID_BUFFER.fill(0);
-            SSID_BUFFER[..AP_SSID.len()].copy_from_slice(AP_SSID);
-            alloc::string::String::from_raw_parts(SSID_BUFFER.as_mut_ptr(), AP_SSID.len(), 64)
+            let buf = &mut *core::ptr::addr_of_mut!(SSID_BUFFER);
+            buf.fill(0);
+            buf[..AP_SSID.len()].copy_from_slice(AP_SSID);
+            alloc::string::String::from_raw_parts(buf.as_mut_ptr(), AP_SSID.len(), 64)
         };
 
         // Empty password for open network
         let password = unsafe {
-            PASSWORD_BUFFER.fill(0);
-            alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), 0, 64)
+            let buf = &mut *core::ptr::addr_of_mut!(PASSWORD_BUFFER);
+            buf.fill(0);
+            alloc::string::String::from_raw_parts(buf.as_mut_ptr(), 0, 64)
         };
 
         let ap_config = AccessPointConfiguration {
@@ -246,13 +250,15 @@ impl<'a> WiFiManager<'a> {
         // Phase 2: Start AP (same as start_ap)
         info!("Phase 2: Starting AP...");
         let ap_ssid = unsafe {
-            SSID_BUFFER.fill(0);
-            SSID_BUFFER[..AP_SSID.len()].copy_from_slice(AP_SSID);
-            alloc::string::String::from_raw_parts(SSID_BUFFER.as_mut_ptr(), AP_SSID.len(), 64)
+            let buf = &mut *core::ptr::addr_of_mut!(SSID_BUFFER);
+            buf.fill(0);
+            buf[..AP_SSID.len()].copy_from_slice(AP_SSID);
+            alloc::string::String::from_raw_parts(buf.as_mut_ptr(), AP_SSID.len(), 64)
         };
         let ap_password = unsafe {
-            PASSWORD_BUFFER.fill(0);
-            alloc::string::String::from_raw_parts(PASSWORD_BUFFER.as_mut_ptr(), 0, 64)
+            let buf = &mut *core::ptr::addr_of_mut!(PASSWORD_BUFFER);
+            buf.fill(0);
+            alloc::string::String::from_raw_parts(buf.as_mut_ptr(), 0, 64)
         };
 
         let ap_config = AccessPointConfiguration {

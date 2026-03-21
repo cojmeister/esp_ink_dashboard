@@ -1113,6 +1113,7 @@ pub mod server {
     }
 
     // Parse arbitrary header value by name (case-insensitive)
+    #[allow(dead_code)]
     fn parse_header_value<'a>(request: &'a str, header_name: &str) -> Option<&'a str> {
         let prefix_len = header_name.len() + 2; // "name: "
         for line in request.lines() {
