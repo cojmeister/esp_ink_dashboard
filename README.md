@@ -39,6 +39,22 @@ espflash flash --monitor --chip esp32 --log-format defmt \
   target/xtensa-esp32-none-elf/release/esp_ink_dashboard
 ```
 
+### Creating an OTA Update Image
+
+To build a firmware binary suitable for uploading via the web interface OTA update:
+
+```bash
+# 1. Build a release binary
+cargo build --release --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core
+
+# 2. Convert the ELF to a raw app image
+espflash save-image --chip esp32c6 \
+  target/riscv32imac-unknown-none-elf/release/esp_ink_dashboard \
+  ota_update.bin
+```
+
+Then upload `ota_update.bin` through the web interface at `http://<device-ip>/` (the OTA section of the config page). Do **not** use the `--merge` flag — the OTA handler expects a raw app image, not a full flash image with bootloader and partition table.
+
 ## Features
 
 - **Display**: WeAct Studio 4.2" e-ink (400x300px)
