@@ -82,7 +82,13 @@ where
 
     let mut network_line = heapless::String::<64>::new();
     let _ = core::fmt::Write::write_fmt(&mut network_line, format_args!("Network: {}", ap_ssid));
-    renderer.draw_text_aligned(&network_line, 200, 195, FontSize::Medium, TextAlignment::Center);
+    renderer.draw_text_aligned(
+        &network_line,
+        200,
+        195,
+        FontSize::Medium,
+        TextAlignment::Center,
+    );
 
     renderer.draw_text_aligned(
         "Then visit: http://192.168.4.1",
@@ -235,10 +241,8 @@ pub fn render_dashboard<D, C>(
 
 // ── Section renderers ──────────────────────────────────────────────────
 
-fn render_events_section<D, C>(
-    renderer: &mut Renderer<D, C>,
-    events: &[CalendarEvent],
-) where
+fn render_events_section<D, C>(renderer: &mut Renderer<D, C>, events: &[CalendarEvent])
+where
     D: DrawTarget<Color = C>,
     C: PixelColor,
 {
@@ -310,7 +314,11 @@ where
     }
 
     // Condition text centered below icon
-    let cond = truncate_text(weather.condition.as_str(), (BOTTOM_MID_X - 8) as u32, FontSize::Small);
+    let cond = truncate_text(
+        weather.condition.as_str(),
+        (BOTTOM_MID_X - 8) as u32,
+        FontSize::Small,
+    );
     renderer.draw_text_aligned(
         cond.as_str(),
         BOTTOM_MID_X / 2,
@@ -331,11 +339,8 @@ where
     );
 }
 
-fn render_weather_dense<D, C>(
-    renderer: &mut Renderer<D, C>,
-    weather: &Weather,
-    current_hour: u8,
-) where
+fn render_weather_dense<D, C>(renderer: &mut Renderer<D, C>, weather: &Weather, current_hour: u8)
+where
     D: DrawTarget<Color = C>,
     C: PixelColor,
 {
@@ -378,8 +383,7 @@ fn render_weather_dense<D, C>(
     y += DENSE_ROW_H;
 
     // Row 4: Sunset/Sunrise with icon
-    let is_daytime =
-        current_hour >= weather.sunrise_hour && current_hour < weather.sunset_hour;
+    let is_daytime = current_hour >= weather.sunrise_hour && current_hour < weather.sunset_hour;
 
     if is_daytime {
         renderer.draw_text("Set:", label_x, y, FontSize::Small);
@@ -416,10 +420,8 @@ fn render_weather_dense<D, C>(
     }
 }
 
-fn render_tasks_section<D, C>(
-    renderer: &mut Renderer<D, C>,
-    tasks: &[Task],
-) where
+fn render_tasks_section<D, C>(renderer: &mut Renderer<D, C>, tasks: &[Task])
+where
     D: DrawTarget<Color = C>,
     C: PixelColor,
 {
@@ -532,11 +534,7 @@ mod tests {
         tasks
     }
 
-    fn make_data(
-        events: usize,
-        weather: bool,
-        tasks: usize,
-    ) -> DashboardData {
+    fn make_data(events: usize, weather: bool, tasks: usize) -> DashboardData {
         DashboardData {
             datetime: DateTime {
                 year: 2026,
@@ -619,8 +617,10 @@ mod tests {
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let mut data = make_data(1, true, 0);
         // Replace location with a very long name
-        data.calendar_events[0].location =
-            Some(heapless::String::try_from("Very Long Conference Room Name That Exceeds Limit").unwrap());
+        data.calendar_events[0].location = Some(
+            heapless::String::try_from("Very Long Conference Room Name That Exceeds Limit")
+                .unwrap(),
+        );
         render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse);
     }
 
