@@ -330,6 +330,11 @@ async fn main(spawner: Spawner) {
                     .unwrap();
                 info!("Clock update task spawned (1-min interval)");
             }
+
+            spawner
+                .spawn(system_stats_task(stack_ref))
+                .unwrap();
+            info!("System stats task spawned (5-min interval)");
         }
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
@@ -1095,5 +1100,29 @@ async fn clock_update_task(display_channel: &'static DisplayChannel) {
     loop {
         Timer::after(Duration::from_secs(60)).await;
         display_channel.try_send(()).ok();
+    }
+}
+
+#[embassy_executor::task]
+async fn system_stats_task(stack: &'static Stack<'static>) -> ! {
+    let boot = embassy_time::Instant::now();
+    // Let boot + first fetch cycle complete before first log
+    Timer::after(Duration::from_secs(120)).await;
+    loop {
+        let up = boot.elapsed().as_secs();
+        let heap_free = esp_alloc::HEAP.free();
+        let heap_used = esp_alloc::HEAP.used();
+        let link_up = stack.is_link_up();
+        let has_ip = stack.config_v4().is_some();
+        info!(
+            "[STATS] up={}h{}m heap_used={} heap_free={} link={} ip={}",
+            up / 3600,
+            (up % 3600) / 60,
+            heap_used,
+            heap_free,
+            link_up,
+            has_ip,
+        );
+        Timer::after(Duration::from_secs(300)).await;
     }
 }
