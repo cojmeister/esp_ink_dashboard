@@ -64,7 +64,7 @@ const TASK_MAX_COUNT: usize = 5;
 
 // Footer
 const FOOTER_LINE_Y: i32 = 286;
-const FOOTER_TEXT_Y: i32 = 288;
+const FOOTER_TEXT_Y: i32 = 289;
 
 // ── Boot screens ───────────────────────────────────────────────────────
 
