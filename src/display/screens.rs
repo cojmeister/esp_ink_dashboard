@@ -41,7 +41,7 @@ const SUMMARY_MAX_NO_LOC: u32 = (DISPLAY_WIDTH - SUMMARY_COL_X - MARGIN) as u32;
 const PLACE_RIGHT_X: i32 = DISPLAY_WIDTH - MARGIN;
 
 // Bottom third
-const BOTTOM_Y: i32 = 200;
+const BOTTOM_Y: i32 = 186;
 const BOTTOM_MID_X: i32 = 200;
 
 // Weather sparse (bottom-left, centered)
@@ -61,6 +61,10 @@ const TASKS_Y: i32 = BOTTOM_Y + 6;
 const TASK_ROW_H: i32 = 16;
 const TASK_CB_SIZE: u32 = 8;
 const TASK_MAX_COUNT: usize = 5;
+
+// Footer
+const FOOTER_LINE_Y: i32 = 286;
+const FOOTER_TEXT_Y: i32 = 288;
 
 // ── Boot screens ───────────────────────────────────────────────────────
 
@@ -216,7 +220,7 @@ pub fn render_dashboard<D, C>(
     // Horizontal divider
     renderer.draw_line(0, BOTTOM_Y, DISPLAY_WIDTH, BOTTOM_Y);
     // Vertical divider
-    renderer.draw_line(BOTTOM_MID_X, BOTTOM_Y, BOTTOM_MID_X, 300);
+    renderer.draw_line(BOTTOM_MID_X, BOTTOM_Y, BOTTOM_MID_X, FOOTER_LINE_Y);
 
     // Bottom-left: weather
     match (&data.weather, weather_mode) {
@@ -237,6 +241,22 @@ pub fn render_dashboard<D, C>(
 
     // Bottom-right: tasks
     render_tasks_section(renderer, &data.tasks);
+
+    // Footer: last updated time
+    renderer.draw_line(0, FOOTER_LINE_Y, DISPLAY_WIDTH, FOOTER_LINE_Y);
+    let update_time = data.last_update.format_time();
+    let mut footer_text: heapless::String<32> = heapless::String::new();
+    let _ = core::fmt::write(
+        &mut footer_text,
+        format_args!("Last Updated: {}", update_time.as_str()),
+    );
+    renderer.draw_text_aligned(
+        footer_text.as_str(),
+        DISPLAY_WIDTH / 2,
+        FOOTER_TEXT_Y,
+        FontSize::Small,
+        TextAlignment::Center,
+    );
 }
 
 // ── Section renderers ──────────────────────────────────────────────────
