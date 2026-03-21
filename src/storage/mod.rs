@@ -146,10 +146,17 @@ impl ConfigManager {
             _ => TempUnit::Celsius,
         };
 
+        let display_mode_byte = self.storage.read_u8("weather_dmode").unwrap_or(0);
+        let display_mode = match display_mode_byte {
+            1 => WeatherDisplayMode::Dense,
+            _ => WeatherDisplayMode::Sparse,
+        };
+
         let config = WeatherConfig {
             api_key,
             location,
             units,
+            display_mode,
         };
 
         // Update cache
@@ -172,6 +179,12 @@ impl ConfigManager {
             TempUnit::Fahrenheit => 1u8,
         };
         self.storage.write_u8("weather_unit", units_byte)?;
+
+        let display_mode_byte = match config.display_mode {
+            WeatherDisplayMode::Sparse => 0u8,
+            WeatherDisplayMode::Dense => 1u8,
+        };
+        self.storage.write_u8("weather_dmode", display_mode_byte)?;
 
         // Update cache
         self.weather_cache = Some(config.clone());

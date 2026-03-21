@@ -177,6 +177,53 @@ pub fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     Some(&value_str[..end])
 }
 
+/// Unescape a JSON string value into a heapless String.
+///
+/// Handles: `\"` `\\` `\/` `\n` `\r` `\t` and `\uXXXX` (BMP codepoints).
+/// Characters beyond the capacity are silently dropped.
+pub fn json_unescape<const N: usize>(raw: &str) -> String<N> {
+    let mut out = String::<N>::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'"' => { let _ = out.push('"'); i += 2; }
+                b'\\' => { let _ = out.push('\\'); i += 2; }
+                b'/' => { let _ = out.push('/'); i += 2; }
+                b'n' => { let _ = out.push('\n'); i += 2; }
+                b'r' => { let _ = out.push('\r'); i += 2; }
+                b't' => { let _ = out.push('\t'); i += 2; }
+                b'u' if i + 5 < bytes.len() => {
+                    // \uXXXX — parse 4 hex digits
+                    if let Ok(hex_str) = core::str::from_utf8(&bytes[i + 2..i + 6]) {
+                        if let Ok(cp) = u32::from_str_radix(hex_str, 16) {
+                            if let Some(ch) = char::from_u32(cp) {
+                                let _ = out.push(ch);
+                            }
+                        }
+                    }
+                    i += 6;
+                }
+                _ => {
+                    // Unknown escape, keep as-is
+                    let _ = out.push('\\');
+                    i += 1;
+                }
+            }
+        } else {
+            // Regular byte — could be multi-byte UTF-8
+            if let Some(ch) = raw[i..].chars().next() {
+                let _ = out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Simple JSON number field extractor
 pub fn extract_json_number(json: &str, key: &str) -> Option<u32> {
     let search = {
@@ -339,5 +386,36 @@ mod tests {
             s.as_str(),
             "scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly"
         );
+    }
+
+    #[test]
+    fn test_json_unescape_plain() {
+        let result: String<64> = json_unescape("hello world");
+        assert_eq!(result.as_str(), "hello world");
+    }
+
+    #[test]
+    fn test_json_unescape_unicode() {
+        // \u003e is >, \u003c is <
+        let result: String<64> = json_unescape(r"A-EBC-\u003eG-EBC");
+        assert_eq!(result.as_str(), "A-EBC->G-EBC");
+    }
+
+    #[test]
+    fn test_json_unescape_escaped_quotes() {
+        let result: String<64> = json_unescape(r#"say \"hello\""#);
+        assert_eq!(result.as_str(), "say \"hello\"");
+    }
+
+    #[test]
+    fn test_json_unescape_backslash_and_newline() {
+        let result: String<64> = json_unescape(r"line1\nline2\\end");
+        assert_eq!(result.as_str(), "line1\nline2\\end");
+    }
+
+    #[test]
+    fn test_json_unescape_unicode_lt_gt() {
+        let result: String<128> = json_unescape(r"Do PCAP of A-EBC-\u003eG-EBC for Kosta");
+        assert_eq!(result.as_str(), "Do PCAP of A-EBC->G-EBC for Kosta");
     }
 }

@@ -27,7 +27,7 @@ use {esp_backtrace as _, esp_println as _};
 static DISPLAY_CHANNEL: DisplayChannel = DisplayChannel::new();
 
 // Shared calendar event data (written by fetch task, read by main loop)
-type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 3>;
+type CalendarEvents = heapless::Vec<esp_ink_dashboard::layout::CalendarEvent, 5>;
 static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
@@ -35,6 +35,11 @@ static CALENDAR_DATA: CriticalSectionMutex<RefCell<Option<CalendarEvents>>> =
 static WEATHER_DATA: CriticalSectionMutex<
     RefCell<Option<esp_ink_dashboard::services::weather::Weather>>,
 > = CriticalSectionMutex::new(RefCell::new(None));
+
+// Shared tasks data (written by tasks fetch task, read by main loop)
+type TaskList = heapless::Vec<esp_ink_dashboard::layout::Task, 10>;
+static TASKS_DATA: CriticalSectionMutex<RefCell<Option<TaskList>>> =
+    CriticalSectionMutex::new(RefCell::new(None));
 
 // Synced time from SNTP (set once after DHCP, read by main loop for display)
 static SNTP_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
@@ -293,7 +298,7 @@ async fn main(spawner: Spawner) {
 
             // Spawn tasks fetch task (staggered to avoid concurrent TLS)
             spawner
-                .spawn(tasks_fetch_task(stack_ref))
+                .spawn(tasks_fetch_task(stack_ref, &DISPLAY_CHANNEL))
                 .unwrap();
             info!("Tasks fetch task spawned");
 
@@ -384,19 +389,59 @@ async fn main(spawner: Spawner) {
         match embassy_time::with_timeout(Duration::from_secs(60), DISPLAY_CHANNEL.receive()).await {
             Ok(()) => {
                 info!("Display update signal received");
-                // Check if we have calendar data to render
+
+                // Gather all shared data
                 let events: Option<CalendarEvents> =
                     CALENDAR_DATA.lock(|cell| cell.borrow().clone());
-
-                // Format current time for display header
+                let weather = WEATHER_DATA.lock(|cell| cell.borrow().clone());
+                let tasks: Option<TaskList> =
+                    TASKS_DATA.lock(|cell| cell.borrow().clone());
                 let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
-                let mut date_str = heapless::String::<32>::new();
-                let mut time_str = heapless::String::<8>::new();
-                if let Some(t) = sntp {
+
+                // Load weather display mode from config
+                let weather_mode = ConfigManager::new()
+                    .ok()
+                    .and_then(|mut cm| cm.load_weather().ok())
+                    .map(|c| c.display_mode)
+                    .unwrap_or(esp_ink_dashboard::storage::WeatherDisplayMode::Sparse);
+
+                // Build DateTime from SNTP
+                let datetime = if let Some(t) = sntp {
                     let local = t.to_jerusalem();
-                    local.format_date(&mut date_str);
-                    local.format_time(&mut time_str);
-                }
+                    use esp_ink_dashboard::layout::{DateTime, DayOfWeek};
+                    DateTime {
+                        year: local.year,
+                        month: local.month,
+                        day: local.day,
+                        hour: local.hour,
+                        minute: local.minute,
+                        day_of_week: match local.weekday {
+                            0 => DayOfWeek::Sunday,
+                            1 => DayOfWeek::Monday,
+                            2 => DayOfWeek::Tuesday,
+                            3 => DayOfWeek::Wednesday,
+                            4 => DayOfWeek::Thursday,
+                            5 => DayOfWeek::Friday,
+                            _ => DayOfWeek::Saturday,
+                        },
+                    }
+                } else {
+                    esp_ink_dashboard::layout::DateTime::default()
+                };
+
+                // Build DashboardData
+                let data = esp_ink_dashboard::layout::DashboardData {
+                    datetime: datetime.clone(),
+                    weather,
+                    calendar_events: events.unwrap_or_default(),
+                    tasks: tasks.unwrap_or_default(),
+                    last_update: datetime,
+                };
+
+                // Check if we have any data at all to render
+                let has_data = !data.calendar_events.is_empty()
+                    || data.weather.is_some()
+                    || !data.tasks.is_empty();
 
                 {
                     let buf = display.display_buffer_mut();
@@ -405,14 +450,8 @@ async fn main(spawner: Spawner) {
                         weact_studio_epd::Color::Black,
                         weact_studio_epd::Color::White,
                     );
-                    if let Some(ref events) = events {
-                        screens::render_dashboard(
-                            &mut renderer,
-                            date_str.as_str(),
-                            time_str.as_str(),
-                            events,
-                            time_str.as_str(),
-                        );
+                    if has_data {
+                        screens::render_dashboard(&mut renderer, &data, weather_mode);
                     } else {
                         screens::render_dashboard_ready(&mut renderer);
                     }
@@ -699,7 +738,10 @@ async fn calendar_fetch_task(
 }
 
 #[embassy_executor::task]
-async fn tasks_fetch_task(stack: &'static Stack<'static>) {
+async fn tasks_fetch_task(
+    stack: &'static Stack<'static>,
+    display_channel: &'static DisplayChannel,
+) {
     use esp_ink_dashboard::network::HttpClient;
     use esp_ink_dashboard::services::google_tasks;
 
@@ -756,6 +798,10 @@ async fn tasks_fetch_task(stack: &'static Stack<'static>) {
                                 task.due_date.as_ref().map(|d| d.as_str()).unwrap_or("(none)")
                             );
                         }
+                        TASKS_DATA.lock(|cell| {
+                            *cell.borrow_mut() = Some(tasks);
+                        });
+                        display_channel.send(()).await;
                     }
                     Err(_) => {
                         let snippet_len = body_str.len().min(200);

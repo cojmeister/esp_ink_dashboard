@@ -5,7 +5,7 @@
 // to avoid pulling in a full JSON parser.
 
 use crate::layout::CalendarEvent;
-use crate::services::oauth::extract_json_string;
+use crate::services::oauth::{extract_json_string, json_unescape};
 use heapless::{String, Vec};
 
 /// Google Calendar API base URL
@@ -75,8 +75,8 @@ pub fn build_events_url(time_min: &str, max_results: u8) -> String<512> {
 /// ```json
 ///   "start": {"date": "2026-02-13"}
 /// ```
-pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 3>, ()> {
-    let mut events: Vec<CalendarEvent, 3> = Vec::new();
+pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 5>, ()> {
+    let mut events: Vec<CalendarEvent, 5> = Vec::new();
 
     // Find the "items" array
     let items_start = json.find("\"items\"").ok_or(())?;
@@ -91,7 +91,7 @@ pub fn parse_events_response(json: &str) -> Result<Vec<CalendarEvent, 3>, ()> {
     let mut pos = 1; // skip opening '['
     let bytes = items_arr.as_bytes();
 
-    while pos < bytes.len() && events.len() < 3 {
+    while pos < bytes.len() && events.len() < 5 {
         // Find next object start
         match find_next_object(bytes, pos) {
             Some((obj_start, obj_end)) => {
@@ -160,17 +160,14 @@ fn find_next_object(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
 /// Parse a single event JSON object into a CalendarEvent.
 fn parse_single_event(json: &str) -> Option<CalendarEvent> {
     let summary = extract_json_string(json, "summary").unwrap_or("(No title)");
-    let title = String::try_from(summary).unwrap_or_else(|_| {
-        // Truncate if too long
-        let truncated = &summary[..summary.len().min(128)];
-        String::try_from(truncated).unwrap_or_default()
-    });
+    let title: String<128> = json_unescape(summary);
 
     // Extract start time: prefer "dateTime", fall back to "date"
     let start_time = extract_event_time(json, "start");
     let end_time = extract_event_time(json, "end");
 
-    let location = extract_json_string(json, "location").and_then(|loc| String::try_from(loc).ok());
+    let location: Option<String<64>> =
+        extract_json_string(json, "location").map(|loc| json_unescape(loc));
 
     Some(CalendarEvent {
         title,
@@ -385,7 +382,7 @@ mod tests {
 
         let events = parse_events_response(json).unwrap();
         assert_eq!(events.len(), 1);
-        // The extract_json_string handles escaped quotes
-        assert!(events[0].title.as_str().starts_with("John's "));
+        // json_unescape converts \" to "
+        assert_eq!(events[0].title.as_str(), "John's \"Special\" Meeting");
     }
 }

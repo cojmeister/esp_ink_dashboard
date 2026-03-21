@@ -14,7 +14,7 @@ pub struct DashboardData {
     /// Weather information
     pub weather: Option<Weather>,
     /// Calendar events
-    pub calendar_events: Vec<CalendarEvent, 3>,
+    pub calendar_events: Vec<CalendarEvent, 5>,
     /// Tasks
     pub tasks: Vec<Task, 10>,
     /// Last update timestamp

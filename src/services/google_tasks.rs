@@ -5,7 +5,7 @@
 // to avoid pulling in a full JSON parser.
 
 use crate::layout::{Task, TaskPriority};
-use crate::services::oauth::extract_json_string;
+use crate::services::oauth::{extract_json_string, json_unescape};
 use heapless::{String, Vec};
 
 /// Google Tasks API base URL
@@ -64,10 +64,7 @@ pub fn parse_tasks_response(json: &str) -> Result<Vec<Task, 10>, ()> {
 /// Parse a single task JSON object into a Task.
 fn parse_single_task(json: &str) -> Option<Task> {
     let title_str = extract_json_string(json, "title").unwrap_or("(Untitled)");
-    let title = String::try_from(title_str).unwrap_or_else(|_| {
-        let truncated = &title_str[..title_str.len().min(128)];
-        String::try_from(truncated).unwrap_or_default()
-    });
+    let title: String<128> = json_unescape(title_str);
 
     let due_date = extract_json_string(json, "due").and_then(format_due_date);
 

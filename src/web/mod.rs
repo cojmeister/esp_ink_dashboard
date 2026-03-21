@@ -7,7 +7,7 @@
 use crate::network::ScannedNetwork;
 use crate::storage::{
     ConfigManager, GoogleConfig, LayoutConfig, ScheduleConfig, TempUnit,
-    WeatherConfig, WiFiConfig,
+    WeatherConfig, WeatherDisplayMode, WiFiConfig,
 };
 
 /// Static HTML content for the configuration page
@@ -231,6 +231,8 @@ pub mod server {
                         self.handle_index(socket).await?;
                     } else if request.starts_with("POST /config/wifi") {
                         self.handle_wifi_config(socket, request).await?;
+                    } else if request.starts_with("POST /config/weather_display") {
+                        self.handle_weather_display_config(socket, request).await?;
                     } else if request.starts_with("POST /config/weather") {
                         self.handle_weather_config(socket, request).await?;
                     } else if request.starts_with("POST /config/schedule") {
@@ -533,10 +535,17 @@ pub mod server {
                 };
 
                 if let (Some(api_key), Some(location)) = (api_key, location) {
+                    // Preserve existing display_mode when saving API settings
+                    let existing_mode = self
+                        .config_manager
+                        .load_weather()
+                        .map(|c| c.display_mode)
+                        .unwrap_or(WeatherDisplayMode::Sparse);
                     let config = WeatherConfig {
                         api_key,
                         location,
                         units,
+                        display_mode: existing_mode,
                     };
 
                     match self.config_manager.save_weather(&config) {
@@ -556,6 +565,68 @@ pub mod server {
                 } else {
                     self.send_error_response(socket, "Missing API key or location")
                         .await?;
+                }
+            } else {
+                self.send_error_response(socket, "Invalid request").await?;
+            }
+
+            Ok(())
+        }
+
+        async fn handle_weather_display_config(
+            &mut self,
+            socket: &mut TcpSocket<'_>,
+            request: &str,
+        ) -> Result<(), embassy_net::tcp::Error> {
+            info!("Handling weather display config");
+
+            if let Some(body) = request.split("\r\n\r\n").nth(1) {
+                let mut display_mode = WeatherDisplayMode::Sparse;
+
+                for pair in body.split('&') {
+                    if let Some((key, value)) = pair.split_once('=') {
+                        let decoded = urlencoding_decode(value);
+                        if key == "display_mode" {
+                            display_mode = if decoded == "dense" {
+                                WeatherDisplayMode::Dense
+                            } else {
+                                WeatherDisplayMode::Sparse
+                            };
+                        }
+                    }
+                }
+
+                // Load existing weather config and only update display_mode
+                match self.config_manager.load_weather() {
+                    Ok(mut config) => {
+                        config.display_mode = display_mode;
+                        match self.config_manager.save_weather(&config) {
+                            Ok(_) => {
+                                info!("Weather display mode saved");
+                                self.display_channel.try_send(()).ok();
+                                self.send_success_response(
+                                    socket,
+                                    "Weather display style saved!",
+                                )
+                                .await?;
+                            }
+                            Err(_) => {
+                                error!("Failed to save weather display mode");
+                                self.send_error_response(
+                                    socket,
+                                    "Failed to save configuration",
+                                )
+                                .await?;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        self.send_error_response(
+                            socket,
+                            "Save weather API settings first",
+                        )
+                        .await?;
+                    }
                 }
             } else {
                 self.send_error_response(socket, "Invalid request").await?;

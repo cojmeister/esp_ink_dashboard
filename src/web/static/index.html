@@ -167,6 +167,16 @@
             <button type="submit">Save Weather Settings</button>
         </form>
         <small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier)</small>
+        <hr style="margin:20px 0;border:none;border-top:1px solid #ddd">
+        <form action="/config/weather_display" method="post">
+            <label>Weather Display Style:
+                <select name="display_mode">
+                    <option value="sparse">Sparse (icon + temp)</option>
+                    <option value="dense">Dense (detailed)</option>
+                </select>
+            </label>
+            <button type="submit">Save Display Style</button>
+        </form>
         <script>
         function lookupCity() {
             var city = document.getElementById('city-input').value.trim();

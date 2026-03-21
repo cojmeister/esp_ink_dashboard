@@ -4,6 +4,22 @@
 /// These structures are stored in NVS (Non-Volatile Storage).
 use heapless::String;
 
+/// Weather display mode
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "embedded", derive(defmt::Format))]
+pub enum WeatherDisplayMode {
+    /// Icon + condition + temperature
+    Sparse,
+    /// Detailed: temp (H/L), condition, rain %, sunrise/sunset
+    Dense,
+}
+
+impl Default for WeatherDisplayMode {
+    fn default() -> Self {
+        WeatherDisplayMode::Sparse
+    }
+}
+
 /// Temperature unit for weather display
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "embedded", derive(defmt::Format))]
@@ -126,6 +142,7 @@ pub struct WeatherConfig {
     pub api_key: String<64>,
     pub location: String<64>, // "lat,lon" or city name
     pub units: TempUnit,
+    pub display_mode: WeatherDisplayMode,
 }
 
 impl Default for WeatherConfig {
@@ -134,6 +151,7 @@ impl Default for WeatherConfig {
             api_key: String::new(),
             location: String::new(),
             units: TempUnit::Celsius,
+            display_mode: WeatherDisplayMode::Sparse,
         }
     }
 }
@@ -145,6 +163,7 @@ impl WeatherConfig {
             api_key: String::try_from(api_key).map_err(|_| ())?,
             location: String::try_from(location).map_err(|_| ())?,
             units,
+            display_mode: WeatherDisplayMode::Sparse,
         })
     }
 
