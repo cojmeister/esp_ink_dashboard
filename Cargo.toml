@@ -92,6 +92,7 @@ defmt-test = "0.4"
 
 [features]
 default = ["embedded"]
+deep-sleep = []
 embedded = [
   "defmt",
   "esp-bootloader-esp-idf",
