@@ -38,6 +38,6 @@ impl LayoutTemplate for DefaultLayout {
         D: DrawTarget<Color = C>,
         C: PixelColor,
     {
-        screens::render_dashboard(renderer, data, self.weather_display_mode);
+        screens::render_dashboard(renderer, data, self.weather_display_mode, false);
     }
 }

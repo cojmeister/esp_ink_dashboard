@@ -45,6 +45,17 @@ static TASKS_DATA: CriticalSectionMutex<RefCell<Option<TaskList>>> =
 static SNTP_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
+// Instant when SNTP was synced, used to compute current time via elapsed duration
+static SNTP_SYNC_INSTANT: CriticalSectionMutex<RefCell<Option<embassy_time::Instant>>> =
+    CriticalSectionMutex::new(RefCell::new(None));
+
+// Timestamp of the last successful data fetch (for "Last Updated" footer)
+static LAST_FETCH_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
+    CriticalSectionMutex::new(RefCell::new(None));
+
+// Provide timestamps for defmt log output (microseconds since boot)
+defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
+
 // Network stack imports
 use embassy_net::{
     Config as NetConfig, Ipv4Address, Ipv4Cidr, Stack, StackResources, StaticConfigV4,
@@ -250,6 +261,9 @@ async fn main(spawner: Spawner) {
                     SNTP_TIME.lock(|cell| {
                         *cell.borrow_mut() = Some(time);
                     });
+                    SNTP_SYNC_INSTANT.lock(|cell| {
+                        *cell.borrow_mut() = Some(embassy_time::Instant::now());
+                    });
                 }
                 Err(e) => {
                     info!("SNTP sync failed: {}, continuing without clock", e);
@@ -307,6 +321,15 @@ async fn main(spawner: Spawner) {
                 .spawn(weather_fetch_task(stack_ref, &DISPLAY_CHANNEL))
                 .unwrap();
             info!("Weather fetch task spawned");
+
+            // Spawn clock update task (signals display every 60s for live time)
+            #[cfg(feature = "live-clock")]
+            {
+                spawner
+                    .spawn(clock_update_task(&DISPLAY_CHANNEL))
+                    .unwrap();
+                info!("Clock update task spawned (1-min interval)");
+            }
         }
         Err(_) => {
             // ---- AP MODE: No WiFi config, start provisioning ----
@@ -384,115 +407,178 @@ async fn main(spawner: Spawner) {
         }
     }
 
-    // Main loop - heartbeat + listen for display update signals
+    // Main loop - render on fetch signal OR periodic fallback timeout
     loop {
-        match embassy_time::with_timeout(Duration::from_secs(60), DISPLAY_CHANNEL.receive()).await {
-            Ok(()) => {
-                info!("Display update signal received");
+        // Use configured update interval + 30s grace as timeout so the display
+        // always re-renders cached data even when all fetch tasks fail.
+        let timeout_secs = ConfigManager::new()
+            .ok()
+            .and_then(|mut cm| cm.load_schedule().ok())
+            .map(|s| s.update_interval_minutes as u64 * 60)
+            .unwrap_or(600)
+            + 30;
 
-                // Gather all shared data
-                let events: Option<CalendarEvents> =
-                    CALENDAR_DATA.lock(|cell| cell.borrow().clone());
-                let weather = WEATHER_DATA.lock(|cell| cell.borrow().clone());
-                let tasks: Option<TaskList> =
-                    TASKS_DATA.lock(|cell| cell.borrow().clone());
-                let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+        let got_signal = embassy_time::with_timeout(
+            Duration::from_secs(timeout_secs),
+            DISPLAY_CHANNEL.receive(),
+        )
+        .await
+        .is_ok();
 
-                // Load weather display mode from config
-                let weather_mode = ConfigManager::new()
-                    .ok()
-                    .and_then(|mut cm| cm.load_weather().ok())
-                    .map(|c| c.display_mode)
-                    .unwrap_or(esp_ink_dashboard::storage::WeatherDisplayMode::Sparse);
+        if got_signal {
+            info!("Display update signal received");
+        } else {
+            info!("Periodic fallback render (no signal in {}s)", timeout_secs);
+        }
 
-                // Build DateTime from SNTP
-                let datetime = if let Some(t) = sntp {
-                    let local = t.to_jerusalem();
-                    use esp_ink_dashboard::layout::{DateTime, DayOfWeek};
-                    DateTime {
-                        year: local.year,
-                        month: local.month,
-                        day: local.day,
-                        hour: local.hour,
-                        minute: local.minute,
-                        day_of_week: match local.weekday {
-                            0 => DayOfWeek::Sunday,
-                            1 => DayOfWeek::Monday,
-                            2 => DayOfWeek::Tuesday,
-                            3 => DayOfWeek::Wednesday,
-                            4 => DayOfWeek::Thursday,
-                            5 => DayOfWeek::Friday,
-                            _ => DayOfWeek::Saturday,
-                        },
-                    }
-                } else {
-                    esp_ink_dashboard::layout::DateTime::default()
-                };
+        // Always render regardless of signal or timeout
+        let events: Option<CalendarEvents> =
+            CALENDAR_DATA.lock(|cell| cell.borrow().clone());
+        let weather = WEATHER_DATA.lock(|cell| cell.borrow().clone());
+        let tasks: Option<TaskList> =
+            TASKS_DATA.lock(|cell| cell.borrow().clone());
+        let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+        let sync_instant = SNTP_SYNC_INSTANT.lock(|cell| *cell.borrow());
 
-                // Build DashboardData
-                let data = esp_ink_dashboard::layout::DashboardData {
-                    datetime: datetime.clone(),
-                    weather,
-                    calendar_events: events.unwrap_or_default(),
-                    tasks: tasks.unwrap_or_default(),
-                    last_update: datetime,
-                };
-
-                // Check if we have any data at all to render
-                let has_data = !data.calendar_events.is_empty()
-                    || data.weather.is_some()
-                    || !data.tasks.is_empty();
-
-                {
-                    let buf = display.display_buffer_mut();
-                    let mut renderer = Renderer::new(
-                        buf,
-                        weact_studio_epd::Color::Black,
-                        weact_studio_epd::Color::White,
-                    );
-                    if has_data {
-                        screens::render_dashboard(&mut renderer, &data, weather_mode);
-                    } else {
-                        screens::render_dashboard_ready(&mut renderer);
-                    }
-                }
-                display.update().expect("Display update failed");
-                info!("Display updated");
-
-                // Check if we should enter deep sleep
-                #[cfg(feature = "deep-sleep")]
-                {
-                    let sntp_for_sleep = SNTP_TIME.lock(|cell| *cell.borrow());
-                    if let Some(t) = sntp_for_sleep {
-                        let local = t.to_jerusalem();
-                        let mut cm = ConfigManager::new().ok();
-                        let schedule = cm
-                            .as_mut()
-                            .and_then(|m| m.load_schedule().ok())
-                            .unwrap_or_default();
-                        let minutes_since_midnight =
-                            (local.hour as u16) * 60 + (local.minute as u16);
-                        if schedule.is_sleep_time(minutes_since_midnight) {
-                            let secs = power::seconds_until_wake(
-                                local.hour,
-                                local.minute,
-                                schedule.sleep_end_hour,
-                                schedule.sleep_end_minute,
-                            );
-                            if secs > 0 {
-                                info!(
-                                    "Entering deep sleep for {} hours {} min",
-                                    secs / 3600,
-                                    (secs % 3600) / 60
-                                );
-                                power::enter_deep_sleep(&mut rtc, secs);
-                            }
-                        }
-                    }
-                }
+        // Compute current time by adding elapsed seconds since SNTP sync
+        let current_sntp = match (sntp, sync_instant) {
+            (Some(t), Some(inst)) => {
+                let elapsed = (embassy_time::Instant::now() - inst).as_secs();
+                Some(esp_ink_dashboard::network::SntpTime {
+                    unix_secs: t.unix_secs + elapsed,
+                })
             }
-            Err(_) => {
-                info!("Heartbeat - system running");
+            (Some(t), None) => Some(t),
+            _ => None,
+        };
+
+        // Load weather display mode from config
+        let weather_mode = ConfigManager::new()
+            .ok()
+            .and_then(|mut cm| cm.load_weather().ok())
+            .map(|c| c.display_mode)
+            .unwrap_or(esp_ink_dashboard::storage::WeatherDisplayMode::Sparse);
+
+        // Build DateTime from current time
+        let datetime = if let Some(t) = current_sntp {
+            let local = t.to_jerusalem();
+            use esp_ink_dashboard::layout::{DateTime, DayOfWeek};
+            DateTime {
+                year: local.year,
+                month: local.month,
+                day: local.day,
+                hour: local.hour,
+                minute: local.minute,
+                day_of_week: match local.weekday {
+                    0 => DayOfWeek::Sunday,
+                    1 => DayOfWeek::Monday,
+                    2 => DayOfWeek::Tuesday,
+                    3 => DayOfWeek::Wednesday,
+                    4 => DayOfWeek::Thursday,
+                    5 => DayOfWeek::Friday,
+                    _ => DayOfWeek::Saturday,
+                },
+            }
+        } else {
+            esp_ink_dashboard::layout::DateTime::default()
+        };
+
+        // Build last_update from the last successful fetch time (not current time)
+        let last_fetch_sntp = LAST_FETCH_TIME.lock(|cell| *cell.borrow());
+        let last_update_dt = if let Some(ft) = last_fetch_sntp {
+            let local = ft.to_jerusalem();
+            use esp_ink_dashboard::layout::{DateTime as DT, DayOfWeek as DOW};
+            DT {
+                year: local.year,
+                month: local.month,
+                day: local.day,
+                hour: local.hour,
+                minute: local.minute,
+                day_of_week: match local.weekday {
+                    0 => DOW::Sunday,
+                    1 => DOW::Monday,
+                    2 => DOW::Tuesday,
+                    3 => DOW::Wednesday,
+                    4 => DOW::Thursday,
+                    5 => DOW::Friday,
+                    _ => DOW::Saturday,
+                },
+            }
+        } else {
+            datetime.clone()
+        };
+
+        // Build DashboardData
+        let data = esp_ink_dashboard::layout::DashboardData {
+            datetime: datetime.clone(),
+            weather,
+            calendar_events: events.unwrap_or_default(),
+            tasks: tasks.unwrap_or_default(),
+            last_update: last_update_dt,
+        };
+
+        // Check if we have any data at all to render
+        let has_data = !data.calendar_events.is_empty()
+            || data.weather.is_some()
+            || !data.tasks.is_empty();
+
+        // Determine if current time is in the configured sleep window
+        let in_sleep_window = current_sntp
+            .map(|t| {
+                let local = t.to_jerusalem();
+                let mins = (local.hour as u16) * 60 + (local.minute as u16);
+                ConfigManager::new()
+                    .ok()
+                    .and_then(|mut cm| cm.load_schedule().ok())
+                    .map(|s| s.is_sleep_time(mins))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+
+        {
+            let buf = display.display_buffer_mut();
+            let mut renderer = Renderer::new(
+                buf,
+                weact_studio_epd::Color::Black,
+                weact_studio_epd::Color::White,
+            );
+            if has_data {
+                screens::render_dashboard(&mut renderer, &data, weather_mode, in_sleep_window);
+            } else {
+                screens::render_dashboard_ready(&mut renderer);
+            }
+        }
+        display.update().expect("Display update failed");
+        info!("Display updated");
+
+        // Check if we should enter deep sleep
+        #[cfg(feature = "deep-sleep")]
+        {
+            if let Some(t) = current_sntp {
+                let local = t.to_jerusalem();
+                let mut cm = ConfigManager::new().ok();
+                let schedule = cm
+                    .as_mut()
+                    .and_then(|m| m.load_schedule().ok())
+                    .unwrap_or_default();
+                let minutes_since_midnight =
+                    (local.hour as u16) * 60 + (local.minute as u16);
+                if schedule.is_sleep_time(minutes_since_midnight) {
+                    let secs = power::seconds_until_wake(
+                        local.hour,
+                        local.minute,
+                        schedule.sleep_end_hour,
+                        schedule.sleep_end_minute,
+                    );
+                    if secs > 0 {
+                        info!(
+                            "Entering deep sleep for {} hours {} min",
+                            secs / 3600,
+                            (secs % 3600) / 60
+                        );
+                        power::enter_deep_sleep(&mut rtc, secs);
+                    }
+                }
             }
         }
     }
@@ -585,10 +671,21 @@ async fn calendar_fetch_task(
         // Log full token so user can copy it for test_credentials.sh
         info!("Calendar: access_token={}", access_token.as_str());
 
-        // Build timeMin from SNTP clock so we only get future events
+        // Build timeMin from current clock so we only get future events
         let time_min = {
             let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
-            if let Some(t) = sntp {
+            let sync_inst = SNTP_SYNC_INSTANT.lock(|cell| *cell.borrow());
+            let current = match (sntp, sync_inst) {
+                (Some(t), Some(inst)) => {
+                    let elapsed = (embassy_time::Instant::now() - inst).as_secs();
+                    Some(esp_ink_dashboard::network::SntpTime {
+                        unix_secs: t.unix_secs + elapsed,
+                    })
+                }
+                (Some(t), None) => Some(t),
+                _ => None,
+            };
+            if let Some(t) = current {
                 let local = t.to_jerusalem();
                 let mut s = heapless::String::<32>::new();
                 let _ = core::fmt::Write::write_fmt(
@@ -603,7 +700,8 @@ async fn calendar_fetch_task(
                 heapless::String::new()
             }
         };
-        let url = google_calendar::build_events_url(time_min.as_str(), google_calendar::MAX_RESULTS);
+        let url =
+            google_calendar::build_events_url(time_min.as_str(), google_calendar::MAX_RESULTS);
 
         let mut auth_value: heapless::String<600> = heapless::String::new();
         let _ = auth_value.push_str("Bearer ");
@@ -638,7 +736,18 @@ async fn calendar_fetch_task(
                         CALENDAR_DATA.lock(|cell| {
                             *cell.borrow_mut() = Some(events);
                         });
-                        display_channel.send(()).await;
+                        // Record fetch time for "Last Updated" footer
+                        let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+                        let inst = SNTP_SYNC_INSTANT.lock(|cell| *cell.borrow());
+                        if let (Some(t), Some(i)) = (sntp, inst) {
+                            let elapsed = (embassy_time::Instant::now() - i).as_secs();
+                            LAST_FETCH_TIME.lock(|cell| {
+                                *cell.borrow_mut() = Some(esp_ink_dashboard::network::SntpTime {
+                                    unix_secs: t.unix_secs + elapsed,
+                                });
+                            });
+                        }
+                        display_channel.try_send(()).ok();
                     }
                     Err(_) => {
                         let snippet_len = body_str.len().min(200);
@@ -801,7 +910,17 @@ async fn tasks_fetch_task(
                         TASKS_DATA.lock(|cell| {
                             *cell.borrow_mut() = Some(tasks);
                         });
-                        display_channel.send(()).await;
+                        let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+                        let inst = SNTP_SYNC_INSTANT.lock(|cell| *cell.borrow());
+                        if let (Some(t), Some(i)) = (sntp, inst) {
+                            let elapsed = (embassy_time::Instant::now() - i).as_secs();
+                            LAST_FETCH_TIME.lock(|cell| {
+                                *cell.borrow_mut() = Some(esp_ink_dashboard::network::SntpTime {
+                                    unix_secs: t.unix_secs + elapsed,
+                                });
+                            });
+                        }
+                        display_channel.try_send(()).ok();
                     }
                     Err(_) => {
                         let snippet_len = body_str.len().min(200);
@@ -943,11 +1062,21 @@ async fn weather_fetch_task(
             }
         }
 
-        // 3. Store and signal display
+        // 3. Store and signal display (non-blocking)
         WEATHER_DATA.lock(|cell| {
             *cell.borrow_mut() = Some(weather_data);
         });
-        display_channel.send(()).await;
+        let sntp = SNTP_TIME.lock(|cell| *cell.borrow());
+        let inst = SNTP_SYNC_INSTANT.lock(|cell| *cell.borrow());
+        if let (Some(t), Some(i)) = (sntp, inst) {
+            let elapsed = (embassy_time::Instant::now() - i).as_secs();
+            LAST_FETCH_TIME.lock(|cell| {
+                *cell.borrow_mut() = Some(esp_ink_dashboard::network::SntpTime {
+                    unix_secs: t.unix_secs + elapsed,
+                });
+            });
+        }
+        display_channel.try_send(()).ok();
 
         // 4. Sleep for configured interval
         let interval_mins = config_manager
@@ -955,5 +1084,16 @@ async fn weather_fetch_task(
             .map(|s| s.update_interval_minutes)
             .unwrap_or(10);
         Timer::after(Duration::from_secs(interval_mins as u64 * 60)).await;
+    }
+}
+
+#[cfg(feature = "live-clock")]
+#[embassy_executor::task]
+async fn clock_update_task(display_channel: &'static DisplayChannel) {
+    // Wait 60s initially (let boot + first data fetch complete)
+    Timer::after(Duration::from_secs(60)).await;
+    loop {
+        Timer::after(Duration::from_secs(60)).await;
+        display_channel.try_send(()).ok();
     }
 }

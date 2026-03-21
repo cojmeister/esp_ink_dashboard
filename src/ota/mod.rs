@@ -12,6 +12,13 @@ pub const SECTOR_SIZE: u32 = 4096;
 
 const OTADATA_ENTRY_SIZE: usize = 32;
 
+#[derive(Debug)]
+#[cfg_attr(feature = "embedded", derive(defmt::Format))]
+pub enum OtaError {
+    EraseError,
+    WriteError,
+}
+
 #[derive(Debug, Clone)]
 pub struct OtaSelectEntry {
     pub ota_seq: u32,
@@ -39,6 +46,16 @@ impl OtaSelectEntry {
     }
 }
 
+/// Compute the smallest ota_seq > min_seq that maps to target_slot.
+/// Bootloader mapping: slot = (seq - 1) % 2
+pub fn seq_for_slot(target_slot: u8, min_seq: u32) -> u32 {
+    let mut seq = min_seq + 1;
+    if ((seq - 1) % 2) as u8 != target_slot {
+        seq += 1;
+    }
+    seq
+}
+
 /// Compute CRC32 (same algorithm as ESP-IDF uses for otadata)
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFFFFFF;
@@ -58,9 +75,87 @@ pub fn crc32(data: &[u8]) -> u32 {
 #[cfg(feature = "embedded")]
 pub mod flash_ops {
     use super::*;
-    use embedded_storage::nor_flash::NorFlash;
+    use core::arch::asm;
     use embedded_storage::ReadStorage;
     use esp_storage::FlashStorage;
+
+    // ROM functions (symbols from esp-rom-sys linker scripts).
+    // Cache_Disable/Enable fully shuts down and restarts the cache,
+    // unlike Suspend/Resume which only pauses fills (leaving stale
+    // pipeline state that causes the CPU to fetch wrong flash data).
+    extern "C" {
+        fn Cache_Disable_ICache();
+        fn Cache_Enable_ICache();
+        fn Cache_Invalidate_ICache_All();
+        fn esp_rom_spiflash_erase_sector(sector: u32) -> i32;
+        fn esp_rom_spiflash_write(dest: u32, src: *const u32, len: u32) -> i32;
+        fn esp_rom_spiflash_unlock() -> i32;
+    }
+
+    /// Erase one sector with interrupts disabled and ICache fully disabled.
+    /// Entire function in IRAM — no flash access while cache is off.
+    #[inline(never)]
+    #[link_section = ".rwtext"]
+    unsafe fn iram_erase_sector(sector: u32) -> i32 {
+        // Disable interrupts (clear MIE bit in mstatus)
+        let prev_mstatus: u32;
+        asm!("csrrci {}, mstatus, 0x8", out(reg) prev_mstatus);
+
+        Cache_Disable_ICache();
+        esp_rom_spiflash_unlock();
+        let rc = esp_rom_spiflash_erase_sector(sector);
+        Cache_Invalidate_ICache_All();
+        Cache_Enable_ICache();
+        // Sync RISC-V instruction pipeline with fresh cache state
+        asm!("fence.i");
+
+        // Restore interrupts
+        if prev_mstatus & 0x8 != 0 {
+            asm!("csrsi mstatus, 0x8");
+        }
+        rc
+    }
+
+    /// Write to flash with interrupts disabled and ICache fully disabled.
+    #[inline(never)]
+    #[link_section = ".rwtext"]
+    unsafe fn iram_write(offset: u32, data: *const u32, len: u32) -> i32 {
+        let prev_mstatus: u32;
+        asm!("csrrci {}, mstatus, 0x8", out(reg) prev_mstatus);
+
+        Cache_Disable_ICache();
+        esp_rom_spiflash_unlock();
+        let rc = esp_rom_spiflash_write(offset, data, len);
+        Cache_Invalidate_ICache_All();
+        Cache_Enable_ICache();
+        asm!("fence.i");
+
+        if prev_mstatus & 0x8 != 0 {
+            asm!("csrsi mstatus, 0x8");
+        }
+        rc
+    }
+
+    fn safe_erase_sector(offset: u32) -> Result<(), OtaError> {
+        let sector = offset / SECTOR_SIZE;
+        let rc = unsafe { iram_erase_sector(sector) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(OtaError::EraseError)
+        }
+    }
+
+    fn safe_write(offset: u32, data: &[u8]) -> Result<(), OtaError> {
+        let rc = unsafe {
+            iram_write(offset, data.as_ptr() as *const u32, data.len() as u32)
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(OtaError::WriteError)
+        }
+    }
 
     pub fn read_otadata() -> (OtaSelectEntry, OtaSelectEntry) {
         let mut flash = FlashStorage::new();
@@ -103,30 +198,36 @@ pub mod flash_ops {
         }
     }
 
-    pub fn erase_partition(offset: u32, size: u32) {
-        let mut flash = FlashStorage::new();
-        let sectors = (size + SECTOR_SIZE - 1) / SECTOR_SIZE;
-        for i in 0..sectors {
-            let addr = offset + i * SECTOR_SIZE;
-            let _ = flash.erase(addr, addr + SECTOR_SIZE);
+    /// Erase only the sectors needed for this chunk, then write.
+    /// `erased_up_to` tracks how far we've erased (exclusive byte offset).
+    /// Caller initializes to `partition_offset` (nothing erased yet).
+    /// Data pointer must be 4-byte aligned and length a multiple of 4.
+    pub fn erase_and_write_chunk(
+        offset: u32,
+        data: &[u8],
+        erased_up_to: &mut u32,
+    ) -> Result<(), OtaError> {
+        let write_end = offset + data.len() as u32;
+        while *erased_up_to < write_end {
+            safe_erase_sector(*erased_up_to)?;
+            *erased_up_to += SECTOR_SIZE;
         }
+        safe_write(offset, data)?;
+        Ok(())
     }
 
-    pub fn write_chunk(offset: u32, data: &[u8]) {
-        let mut flash = FlashStorage::new();
-        let _ = flash.write(offset, data);
-    }
-
-    pub fn write_otadata_entry(entry_index: u8, seq: u32) {
-        let mut flash = FlashStorage::new();
+    pub fn write_otadata_entry(entry_index: u8, seq: u32) -> Result<(), OtaError> {
         let entry_offset = if entry_index == 0 {
             OTADATA_OFFSET
         } else {
             OTADATA_OFFSET + 0x1000
         };
 
-        // Build the 32-byte entry
-        let mut entry = [0xFFu8; OTADATA_ENTRY_SIZE];
+        // Build the 32-byte entry (4-byte aligned)
+        #[repr(C, align(4))]
+        struct AlignedEntry([u8; OTADATA_ENTRY_SIZE]);
+        let mut buf = AlignedEntry([0xFFu8; OTADATA_ENTRY_SIZE]);
+        let entry = &mut buf.0;
         // ota_seq at offset 0
         entry[0..4].copy_from_slice(&seq.to_le_bytes());
         // bytes 4..24 are padding (leave as 0xFF)
@@ -136,10 +237,9 @@ pub mod flash_ops {
         let crc = crc32(&entry[..28]);
         entry[28..32].copy_from_slice(&crc.to_le_bytes());
 
-        // Erase the 4KB sector for this entry
-        let _ = flash.erase(entry_offset, entry_offset + SECTOR_SIZE);
-        // Write the entry
-        let _ = flash.write(entry_offset, &entry);
+        safe_erase_sector(entry_offset)?;
+        safe_write(entry_offset, entry)?;
+        Ok(())
     }
 }
 
@@ -203,5 +303,28 @@ mod tests {
         assert_ne!(crc, 0);
         // Computing again should give same result
         assert_eq!(crc32(&data), crc);
+    }
+
+    #[test]
+    fn test_seq_for_slot_fresh_device_to_app1() {
+        // Fresh: active=0, max_seq=0, want app1
+        assert_eq!(seq_for_slot(1, 0), 2); // (2-1)%2=1
+    }
+
+    #[test]
+    fn test_seq_for_slot_back_to_app0() {
+        // After 1st OTA: active=1 (seq=2), want app0
+        assert_eq!(seq_for_slot(0, 2), 3); // (3-1)%2=0
+    }
+
+    #[test]
+    fn test_seq_for_slot_back_to_app1() {
+        // After 2nd OTA: active=0 (seq=3), want app1
+        assert_eq!(seq_for_slot(1, 3), 4); // (4-1)%2=1
+    }
+
+    #[test]
+    fn test_seq_for_slot_to_app0_from_zero() {
+        assert_eq!(seq_for_slot(0, 0), 1); // (1-1)%2=0
     }
 }

@@ -195,6 +195,7 @@ pub fn render_dashboard<D, C>(
     renderer: &mut Renderer<D, C>,
     data: &DashboardData,
     weather_mode: WeatherDisplayMode,
+    in_sleep_window: bool,
 ) where
     D: DrawTarget<Color = C>,
     C: PixelColor,
@@ -212,6 +213,18 @@ pub fn render_dashboard<D, C>(
         FontSize::Medium,
         TextAlignment::Right,
     );
+    // Moon icon to the left of time when in sleep window
+    if in_sleep_window {
+        // "HH:MM" = 5 chars * 9px = 45px, right-aligned at 396px → starts at 351px
+        // Place 16x16 icon at 351 - 4(gap) - 16 = 331
+        renderer.draw_bitmap(
+            DISPLAY_WIDTH - MARGIN - 45 - 4 - icons::MOON_ICON_SIZE as i32,
+            HEADER_Y,
+            icons::MOON_ICON_SIZE,
+            icons::MOON_ICON_SIZE,
+            icons::ICON_MOON,
+        );
+    }
     renderer.draw_line(0, HEADER_LINE_Y, DISPLAY_WIDTH, HEADER_LINE_Y);
 
     // Events area
@@ -604,7 +617,7 @@ mod tests {
         let mut display = LargeDisplay;
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let data = make_data(5, true, 5);
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse, false);
     }
 
     #[test]
@@ -612,7 +625,7 @@ mod tests {
         let mut display = LargeDisplay;
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let data = make_data(5, true, 5);
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Dense);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Dense, false);
     }
 
     #[test]
@@ -620,7 +633,7 @@ mod tests {
         let mut display = LargeDisplay;
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let data = make_data(3, false, 2);
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse, false);
     }
 
     #[test]
@@ -628,7 +641,7 @@ mod tests {
         let mut display = LargeDisplay;
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let data = make_data(0, false, 0);
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse, false);
     }
 
     #[test]
@@ -641,7 +654,7 @@ mod tests {
             heapless::String::try_from("Very Long Conference Room Name That Exceeds Limit")
                 .unwrap(),
         );
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Sparse, false);
     }
 
     #[test]
@@ -650,6 +663,6 @@ mod tests {
         let mut renderer = Renderer::new(&mut display, BinaryColor::On, BinaryColor::Off);
         let mut data = make_data(2, true, 3);
         data.datetime.hour = 22; // nighttime
-        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Dense);
+        render_dashboard(&mut renderer, &data, WeatherDisplayMode::Dense, false);
     }
 }

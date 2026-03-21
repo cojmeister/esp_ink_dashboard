@@ -91,8 +91,9 @@ picoserve = { version = "0.12", default-features = false, optional = true }
 defmt-test = "0.4"
 
 [features]
-default = ["embedded"]
+default = ["embedded", "live-clock"]
 deep-sleep = []
+live-clock = []
 embedded = [
   "defmt",
   "esp-bootloader-esp-idf",

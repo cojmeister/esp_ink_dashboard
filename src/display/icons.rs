@@ -19,6 +19,10 @@ const ICON_MIST: &[u8] = include_bytes!("../../resources/weather_icon_mist.raw")
 pub const ICON_SUNRISE: &[u8] = include_bytes!("../../resources/weather_icon_sunrise.raw");
 pub const ICON_SUNSET: &[u8] = include_bytes!("../../resources/weather_icon_sunset.raw");
 
+// 16x16 moon icon for sleep window indicator
+pub const ICON_MOON: &[u8] = include_bytes!("../../resources/moon_icon.raw");
+pub const MOON_ICON_SIZE: u32 = 16;
+
 /// Map an OpenWeatherMap condition string to its icon bitmap data.
 pub fn weather_icon(condition: &str) -> Option<&'static [u8]> {
     match condition {

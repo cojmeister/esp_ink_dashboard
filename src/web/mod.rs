@@ -168,17 +168,6 @@ pub mod server {
             let headers_str = core::str::from_utf8(&buffer[..header_end]).unwrap_or("");
             info!("Request: {}", headers_str.lines().next().unwrap_or("(empty)"));
 
-            // Early dispatch for OTA upload (before reading full body into buffer)
-            if headers_str.starts_with("POST /ota/upload") {
-                if let ServerMode::Config = &self.mode {
-                    let content_length = parse_content_length(&buffer[..header_end]).unwrap_or(0);
-                    let expected_crc = parse_header_value(headers_str, "x-firmware-crc32")
-                        .and_then(|v| u32::from_str_radix(v.trim(), 16).ok());
-                    let initial_body = &buffer[body_start..total_read];
-                    return self.handle_ota_upload(socket, initial_body, content_length, expected_crc).await;
-                }
-            }
-
             // For non-OTA routes: if there's a Content-Length, read the rest of the body into buffer
             if total_read < buffer.len() {
                 if let Some(content_length) = parse_content_length(&buffer[..header_end]) {
@@ -929,148 +918,6 @@ pub mod server {
             Ok(())
         }
 
-        // ---- OTA handler ----
-
-        async fn handle_ota_upload(
-            &mut self,
-            socket: &mut TcpSocket<'_>,
-            initial_body: &[u8],
-            content_length: usize,
-            expected_crc: Option<u32>,
-        ) -> Result<(), embassy_net::tcp::Error> {
-            use crate::ota::{self, MAX_APP_SIZE, SECTOR_SIZE};
-
-            info!("OTA: upload started, content_length={}", content_length);
-
-            // Validate size
-            if content_length == 0 || content_length > MAX_APP_SIZE as usize {
-                let msg = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: 22\r\n\r\nInvalid firmware size.";
-                socket.write_all(msg.as_bytes()).await?;
-                socket.flush().await?;
-                return Ok(());
-            }
-
-            // Increase timeout for large uploads
-            socket.set_timeout(Some(Duration::from_secs(120)));
-
-            // Determine target partition
-            let (entry0, entry1) = ota::flash_ops::read_otadata();
-            let (active, max_seq) = ota::flash_ops::active_slot(&entry0, &entry1);
-            let target_offset = ota::flash_ops::inactive_partition_offset(active);
-            info!(
-                "OTA: active slot={}, writing to offset=0x{:X}, next_seq={}",
-                active,
-                target_offset,
-                max_seq + 1
-            );
-
-            // Erase the target partition
-            info!("OTA: erasing partition...");
-            let erase_size = ((content_length as u32 + SECTOR_SIZE - 1) / SECTOR_SIZE) * SECTOR_SIZE;
-            ota::flash_ops::erase_partition(target_offset, erase_size);
-            info!("OTA: erase complete");
-
-            // Write initial body bytes that were already buffered
-            let mut total_written: u32 = 0;
-            let mut running_crc: u32 = 0xFFFFFFFF;
-
-            if !initial_body.is_empty() {
-                ota::flash_ops::write_chunk(target_offset + total_written, initial_body);
-                // Update running CRC
-                for &byte in initial_body {
-                    running_crc ^= byte as u32;
-                    for _ in 0..8 {
-                        if running_crc & 1 != 0 {
-                            running_crc = (running_crc >> 1) ^ 0xEDB88320;
-                        } else {
-                            running_crc >>= 1;
-                        }
-                    }
-                }
-                total_written += initial_body.len() as u32;
-            }
-
-            // Stream remaining data from socket in 4KB chunks
-            let mut chunk_buf = [0u8; 4096];
-            while (total_written as usize) < content_length {
-                let remaining = content_length - total_written as usize;
-                let to_read = remaining.min(chunk_buf.len());
-                let mut chunk_filled = 0;
-
-                while chunk_filled < to_read {
-                    let n = socket.read(&mut chunk_buf[chunk_filled..to_read]).await?;
-                    if n == 0 {
-                        error!("OTA: connection closed early at {} of {} bytes", total_written as usize + chunk_filled, content_length);
-                        let msg = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 23\r\n\r\nUpload incomplete error";
-                        socket.write_all(msg.as_bytes()).await?;
-                        socket.flush().await?;
-                        return Ok(());
-                    }
-                    chunk_filled += n;
-                }
-
-                // Write chunk to flash
-                ota::flash_ops::write_chunk(target_offset + total_written, &chunk_buf[..chunk_filled]);
-
-                // Update running CRC
-                for &byte in &chunk_buf[..chunk_filled] {
-                    running_crc ^= byte as u32;
-                    for _ in 0..8 {
-                        if running_crc & 1 != 0 {
-                            running_crc = (running_crc >> 1) ^ 0xEDB88320;
-                        } else {
-                            running_crc >>= 1;
-                        }
-                    }
-                }
-
-                total_written += chunk_filled as u32;
-
-                if total_written % (64 * 1024) < SECTOR_SIZE {
-                    info!("OTA: written {}KB / {}KB", total_written / 1024, content_length / 1024);
-                }
-            }
-
-            let final_crc = running_crc ^ 0xFFFFFFFF;
-            info!("OTA: write complete, {} bytes, CRC32=0x{:08X}", total_written, final_crc);
-
-            // Verify CRC if client sent one
-            if let Some(expected) = expected_crc {
-                if final_crc != expected {
-                    error!("OTA: CRC mismatch! expected=0x{:08X} got=0x{:08X}", expected, final_crc);
-                    let msg = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\nContent-Length: 32\r\n\r\nCRC32 mismatch, OTA aborted.    ";
-                    socket.write_all(msg.as_bytes()).await?;
-                    socket.flush().await?;
-                    return Ok(());
-                }
-                info!("OTA: CRC32 verified OK");
-            }
-
-            // Update otadata to boot from new partition
-            let new_seq = max_seq + 1;
-            let entry_index = if new_seq % 2 == 1 { 0u8 } else { 1u8 };
-            ota::flash_ops::write_otadata_entry(entry_index, new_seq);
-            info!("OTA: otadata updated, entry={}, seq={}", entry_index, new_seq);
-
-            // Send success response
-            let html = "<html><body style='font-family:Arial;text-align:center;padding:50px'>\
-                <h1>OTA Update Complete!</h1>\
-                <p>Firmware written successfully. Rebooting...</p>\
-                </body></html>";
-            let response = format_no_std!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                html.len(),
-                html
-            );
-            socket.write_all(response.as_bytes()).await?;
-            socket.flush().await?;
-
-            // Reboot
-            embassy_time::Timer::after(Duration::from_secs(1)).await;
-            info!("OTA: rebooting...");
-            esp_hal::system::software_reset();
-        }
-
         // ---- Diagnostic test handlers ----
 
         async fn handle_test_heap(
@@ -1171,6 +1018,7 @@ pub mod server {
             socket: &mut TcpSocket<'_>,
         ) -> Result<(), embassy_net::tcp::Error> {
             info!("Manual refresh triggered");
+            self.display_channel.try_send(()).ok();
             self.send_success_response(socket, "Manual refresh triggered!")
                 .await
         }
