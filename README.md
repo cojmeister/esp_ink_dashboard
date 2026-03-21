@@ -94,13 +94,33 @@ src/
 
 ## Hardware Requirements
 
-- ESP32 (vanilla, not S2/S3/C3)
+- QSZNTEC ESP32-C6 Super Mini (ESP32-DevKit-C6)
 - WeAct Studio 4.2" e-ink display
 - Power supply (USB or battery)
 
-### Wiring
+### Wiring (ESP32-C6 Super Mini)
 
-Connect the WeAct Studio 4.2" E-Paper display to ESP32 DevKit V1 as follows:
+Connect the WeAct Studio 4.2" E-Paper display to the QSZNTEC ESP32-C6 Super Mini as follows:
+
+| E-Paper Pin | Function     | ESP32-C6 Super Mini Pin | GPIO Number |
+| ----------- | ------------ | ----------------------- | ----------- |
+| VCC         | Power        | 3V3                     | -           |
+| GND         | Ground       | GND                     | -           |
+| SDA (MOSI)  | SPI MOSI     | 23                      | GPIO23      |
+| SCL (SCLK)  | SPI Clock    | 22                      | GPIO22      |
+| CS          | Chip Select  | 20                      | GPIO20      |
+| D/C         | Data/Command | 21                      | GPIO21      |
+| RES (RST)   | Reset        | 3                       | GPIO3       |
+| BUSY        | Busy Status  | 2                       | GPIO2       |
+
+**Important Notes:**
+
+- Use **3.3V** for VCC, NOT 5V
+- Only safe GPIOs are used, avoiding strapping (4,5,8,9,15), USB (12,13), flash (18,19), and JTAG (6,7) pins
+- Pin configuration is defined in `src/bin/main.rs:96-106`
+
+<details>
+<summary>Old wiring (ESP32 DevKit V1 - deprecated)</summary>
 
 | E-Paper Pin | Function     | ESP32 DevKit V1 Pin | GPIO Number |
 | ----------- | ------------ | ------------------- | ----------- |
@@ -113,11 +133,7 @@ Connect the WeAct Studio 4.2" E-Paper display to ESP32 DevKit V1 as follows:
 | RES (RST)   | Reset        | RX2                 | GPIO16      |
 | BUSY        | Busy Status  | D4                  | GPIO4       |
 
-**Important Notes:**
-
-- Use **3.3V** for VCC, NOT 5V
-- GPIO19 (MISO) is configured in code but not connected (display is write-only)
-- Pin configuration is defined in `src/bin/main.rs:59-66`
+</details>
 
 ## Testing Philosophy
 
