@@ -1,117 +1,152 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ESP32 Dashboard Setup</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: Arial, sans-serif; line-height: 1.6; padding: 20px; max-width: 500px; margin: 0 auto; background: #f4f4f4; }
-        header { background: #333; color: #fff; padding: 20px; border-radius: 5px; margin-bottom: 20px; text-align: center; }
-        header h1 { font-size: 22px; }
-        header p { font-size: 14px; color: #ccc; margin-top: 5px; }
-        section { background: #fff; padding: 20px; margin-bottom: 15px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
-        h2 { color: #333; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #007bff; padding-bottom: 5px; }
-        label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; }
-        input[type="password"] { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
-        button { background: #007bff; color: #fff; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; width: 100%; }
-        button:hover { background: #0056b3; }
-        .network-list { list-style: none; margin-bottom: 15px; }
-        .network-list li { padding: 10px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 5px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
-        .network-list li:hover { background: #e8f4f8; }
-        .network-list li.selected { background: #d0e8f2; border-color: #007bff; }
-        .network-list input[type="radio"] { display: none; }
-        .signal { font-size: 12px; color: #777; }
-        .lock { font-size: 12px; margin-left: 5px; }
-        .rescan { background: #6c757d; margin-bottom: 15px; }
-        .rescan:hover { background: #545b62; }
-        #password-field { display: none; }
-        small { color: #777; font-size: 12px; display: block; margin-top: 5px; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32 Dashboard Setup</title>
+<style>
+:root{--bg:#0a0a1a;--card:#1a1a2e;--border:#2a2a4e;--pink:#f72585;--cyan:#00f5d4;--purple:#7b2ff7;--text:#e0e0ff;--dim:#8888aa;--input:#12122a}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);padding:16px;line-height:1.5;max-width:500px;margin:0 auto}
+header{background:linear-gradient(135deg,var(--purple),var(--pink));padding:24px;border-radius:12px;margin-bottom:20px;text-align:center}
+header h1{font-size:22px;letter-spacing:1px;text-transform:uppercase}
+header p{font-size:12px;color:rgba(255,255,255,.7);margin-top:4px;letter-spacing:.5px}
+section{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px;margin-bottom:14px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--cyan);margin-bottom:14px}
+label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px}
+input[type="text"],input[type="password"]{width:100%;padding:10px;margin-bottom:12px;background:var(--input);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:14px;outline:none;transition:border-color .2s,box-shadow .2s}
+input:focus{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,245,212,.25)}
+button{background:linear-gradient(135deg,var(--pink),var(--purple));color:#fff;padding:12px 20px;border:none;border-radius:6px;cursor:pointer;font-size:13px;letter-spacing:.5px;text-transform:uppercase;width:100%;transition:box-shadow .3s,opacity .3s}
+button:hover{box-shadow:0 0 16px rgba(247,37,133,.4)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.btn-secondary{background:var(--border);color:var(--text);margin-bottom:14px}
+.btn-secondary:hover{box-shadow:0 0 12px rgba(0,245,212,.2)}
+.network-list{list-style:none;margin-bottom:14px}
+.network-list li{padding:12px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;transition:border-color .2s,box-shadow .2s,background .2s}
+.network-list li:hover{border-color:rgba(0,245,212,.3);background:rgba(0,245,212,.04)}
+.network-list li.selected{border-color:var(--cyan);box-shadow:0 0 12px rgba(0,245,212,.15);background:rgba(0,245,212,.06)}
+.network-list input[type="radio"]{display:none}
+.signal{font-size:12px;color:var(--dim)}
+.lock{font-size:12px;margin-left:5px;color:var(--pink)}
+#password-field{display:none}
+small{color:var(--dim);font-size:11px;display:block;margin-top:6px}
+footer{text-align:center;margin-top:24px;color:var(--dim);font-size:11px;letter-spacing:.5px}
+.overlay{display:none;position:fixed;inset:0;background:rgba(10,10,26,.95);z-index:999;justify-content:center;align-items:center;flex-direction:column;gap:16px}
+.overlay.show{display:flex}
+.overlay h2{color:var(--cyan);font-size:18px;letter-spacing:1px}
+.overlay p{color:var(--dim);font-size:14px}
+.spinner{width:40px;height:40px;border:3px solid var(--border);border-top-color:var(--cyan);border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
 </head>
 <body>
-    <header>
-        <h1>ESP32 Dashboard Setup</h1>
-        <p>Connect your device to a WiFi network</p>
-    </header>
 
-    <section>
-        <h2>Available Networks</h2>
-        <form action="/config/wifi" method="post" id="wifi-form">
-            <ul class="network-list" id="network-list">
-                {{NETWORKS}}
-            </ul>
+<header>
+<h1>ESP32 Dashboard Setup</h1>
+<p>Connect your device to a WiFi network</p>
+</header>
 
-            <div style="margin-bottom:15px;">
-                <label>Network name (SSID):
-                    <input type="text" id="manual-ssid" maxlength="32" placeholder="Enter WiFi network name" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:4px;font-size:14px;">
-                </label>
-            </div>
+<div class="overlay" id="reboot-overlay">
+<div class="spinner"></div>
+<h2>Connecting...</h2>
+<p>Device will reboot. Connect to your WiFi network,<br>then visit the device's new IP address.</p>
+</div>
 
-            <div id="password-field">
-                <label>Password:
-                    <input type="password" name="password" id="wifi-password" maxlength="64" placeholder="Enter WiFi password">
-                </label>
-            </div>
+<section>
+<h2>Available Networks</h2>
+<form id="wifi-form" onsubmit="event.preventDefault();connectWifi()">
+<ul class="network-list" id="network-list">
+{{NETWORKS}}
+</ul>
 
-            <input type="hidden" name="ssid" id="selected-ssid" value="">
+<div style="margin-bottom:12px">
+<label>Network name (SSID)</label>
+<input type="text" id="manual-ssid" maxlength="32" placeholder="Enter WiFi network name">
+</div>
 
-            <button type="submit" id="connect-btn" disabled>Connect</button>
-            <small>After connecting, the device will reboot and join the selected network.</small>
-        </form>
-    </section>
+<div id="password-field">
+<label>Password</label>
+<input type="password" name="password" id="wifi-password" maxlength="64" placeholder="Enter WiFi password">
+</div>
 
-    <section>
-        <form action="/scan" method="post">
-            <button type="submit" class="rescan">Rescan Networks</button>
-        </form>
-    </section>
+<input type="hidden" name="ssid" id="selected-ssid" value="">
+<button type="submit" id="connect-btn" disabled>Connect</button>
+<small>After connecting, the device will reboot and join the selected network.</small>
+</form>
+</section>
 
-    <script>
-        var manualInput = document.getElementById('manual-ssid');
-        var ssidHidden = document.getElementById('selected-ssid');
-        var connectBtn = document.getElementById('connect-btn');
-        var passField = document.getElementById('password-field');
+<section>
+<form onsubmit="event.preventDefault();rescan()">
+<button type="submit" class="btn-secondary">Rescan Networks</button>
+</form>
+</section>
 
-        // Manual SSID text input
-        manualInput.addEventListener('input', function() {
-            var val = manualInput.value.trim();
-            ssidHidden.value = val;
-            connectBtn.disabled = val.length === 0;
-            // Always show password field for manual entry
-            passField.style.display = val.length > 0 ? 'block' : 'none';
-            // Deselect any radio
-            document.querySelectorAll('.network-list li').forEach(function(el) {
-                el.classList.remove('selected');
-                var r = el.querySelector('input[type="radio"]');
-                if (r) r.checked = false;
-            });
-        });
+<footer>
+<p>ESP32 E-Ink Dashboard</p>
+</footer>
 
-        // Scanned network list click
-        document.querySelectorAll('.network-list li').forEach(function(li) {
-            li.addEventListener('click', function() {
-                document.querySelectorAll('.network-list li').forEach(function(el) {
-                    el.classList.remove('selected');
-                });
-                li.classList.add('selected');
-                var radio = li.querySelector('input[type="radio"]');
-                if (!radio) return;
-                radio.checked = true;
-                ssidHidden.value = radio.value;
-                manualInput.value = radio.value;
-                connectBtn.disabled = false;
-                var needsPass = radio.getAttribute('data-secure') === '1';
-                passField.style.display = needsPass ? 'block' : 'none';
-                if (!needsPass) {
-                    document.getElementById('wifi-password').value = '';
-                }
-            });
-        });
-    </script>
+<script>
+var manualInput=document.getElementById('manual-ssid');
+var ssidHidden=document.getElementById('selected-ssid');
+var connectBtn=document.getElementById('connect-btn');
+var passField=document.getElementById('password-field');
 
-    <footer style="text-align: center; margin-top: 30px; color: #777; font-size: 12px;">
-        <p>ESP32 E-Ink Dashboard | WiFi Setup</p>
-    </footer>
+manualInput.addEventListener('input',function(){
+var val=manualInput.value.trim();
+ssidHidden.value=val;
+connectBtn.disabled=val.length===0;
+passField.style.display=val.length>0?'block':'none';
+document.querySelectorAll('.network-list li').forEach(function(el){
+el.classList.remove('selected');
+var r=el.querySelector('input[type="radio"]');
+if(r)r.checked=false;
+});
+});
+
+document.querySelectorAll('.network-list li').forEach(function(li){
+li.addEventListener('click',function(){
+document.querySelectorAll('.network-list li').forEach(function(el){el.classList.remove('selected')});
+li.classList.add('selected');
+var radio=li.querySelector('input[type="radio"]');
+if(!radio)return;
+radio.checked=true;
+ssidHidden.value=radio.value;
+manualInput.value=radio.value;
+connectBtn.disabled=false;
+var needsPass=radio.getAttribute('data-secure')==='1';
+passField.style.display=needsPass?'block':'none';
+if(!needsPass)document.getElementById('wifi-password').value='';
+});
+});
+
+function connectWifi(){
+var ssid=ssidHidden.value;
+if(!ssid)return;
+var pass=document.getElementById('wifi-password').value;
+var body='ssid='+encodeURIComponent(ssid)+'&password='+encodeURIComponent(pass);
+connectBtn.disabled=true;connectBtn.textContent='Connecting...';
+fetch('/config/wifi',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+.then(function(r){return r.json()})
+.then(function(d){
+if(d.error){
+connectBtn.disabled=false;connectBtn.textContent='Connect';
+alert(d.error);
+}else{
+document.getElementById('reboot-overlay').classList.add('show');
+}
+})
+.catch(function(e){
+connectBtn.disabled=false;connectBtn.textContent='Connect';
+alert('Request failed: '+e);
+});
+}
+
+function rescan(){
+fetch('/scan',{method:'POST'})
+.then(function(r){return r.json()})
+.then(function(d){alert(d.message||'Rescan not yet supported. Please reboot the device.')})
+.catch(function(){alert('Please reboot the device to rescan.')});
+}
+</script>
 </body>
 </html>

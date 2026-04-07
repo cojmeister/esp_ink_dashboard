@@ -1,267 +1,353 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ESP32 Dashboard Config</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: Arial, sans-serif; line-height: 1.6; padding: 20px; max-width: 800px; margin: 0 auto; background: #f4f4f4; }
-        header { background: #333; color: #fff; padding: 20px; border-radius: 5px; margin-bottom: 20px; }
-        header h1 { font-size: 24px; }
-        header p { font-size: 14px; color: #ccc; }
-        section { background: #fff; padding: 20px; margin-bottom: 15px; border-radius: 5px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
-        h2 { color: #333; margin-bottom: 15px; font-size: 18px; border-bottom: 2px solid #007bff; padding-bottom: 5px; }
-        label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; }
-        input[type="text"], input[type="password"], input[type="number"], input[type="time"], select { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; }
-        button { background: #007bff; color: #fff; padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
-        button:hover { background: #0056b3; }
-        .danger-button { background: #dc3545; }
-        .danger-button:hover { background: #c82333; }
-        fieldset { border: 1px solid #ddd; padding: 15px; margin-bottom: 15px; border-radius: 4px; }
-        legend { font-weight: bold; color: #555; padding: 0 10px; }
-        .status { background: #e8f4f8; border-left: 4px solid #007bff; }
-        .status p { margin: 5px 0; }
-        .status span { font-weight: bold; color: #007bff; }
-        .danger { background: #fff5f5; border-left: 4px solid #dc3545; }
-        small { color: #777; font-size: 12px; }
-        small a { color: #007bff; }
-        .checkbox-label { display: flex; align-items: center; margin-bottom: 10px; }
-        .checkbox-label input[type="checkbox"] { width: auto; margin-right: 10px; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32 Dashboard Config</title>
+<style>
+:root{--bg:#0a0a1a;--card:#1a1a2e;--border:#2a2a4e;--pink:#f72585;--cyan:#00f5d4;--purple:#7b2ff7;--text:#e0e0ff;--dim:#8888aa;--input:#12122a}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--bg);color:var(--text);padding:16px;line-height:1.5}
+header{background:linear-gradient(135deg,var(--purple),var(--pink));padding:24px;border-radius:12px;margin-bottom:20px;text-align:center}
+header h1{font-size:22px;letter-spacing:1px;text-transform:uppercase}
+header p{font-size:12px;color:rgba(255,255,255,.7);margin-top:4px;letter-spacing:.5px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:860px;margin:0 auto}
+@media(max-width:768px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:box-shadow .3s,border-color .3s}
+.card:hover{box-shadow:0 0 20px rgba(247,37,133,.2),0 0 40px rgba(123,47,247,.1);border-color:rgba(247,37,133,.4)}
+.span2{grid-column:span 2}
+@media(max-width:768px){.span2{grid-column:span 1}}
+.card-front{padding:20px;cursor:pointer;display:flex;align-items:center;gap:14px;min-height:80px}
+.card-front .icon{font-size:28px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;background:rgba(123,47,247,.15);border-radius:10px;flex-shrink:0}
+.card-front .info h3{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--cyan);margin-bottom:4px}
+.card-front .info p{font-size:12px;color:var(--dim)}
+.card-front .arrow{margin-left:auto;color:var(--dim);font-size:18px;transition:transform .3s}
+.card.open .card-front .arrow{transform:rotate(90deg)}
+.card-back{padding:0 20px 20px;display:none;animation:fadeIn .3s}
+.card.open .card-back{display:block}
+.card-back .close-row{display:flex;justify-content:flex-end;padding:4px 0 8px}
+.close-btn{background:none;border:none;color:var(--dim);font-size:20px;cursor:pointer;padding:0 4px;line-height:1}
+.close-btn:hover{color:var(--pink)}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+label{display:block;font-size:12px;color:var(--dim);margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px}
+input[type="text"],input[type="password"],input[type="number"],input[type="time"],select{width:100%;padding:10px;margin-bottom:12px;background:var(--input);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:14px;outline:none;transition:border-color .2s,box-shadow .2s}
+input:focus,select:focus{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,245,212,.25)}
+button,input[type="submit"]{background:linear-gradient(135deg,var(--pink),var(--purple));color:#fff;padding:10px 20px;border:none;border-radius:6px;cursor:pointer;font-size:13px;letter-spacing:.5px;text-transform:uppercase;transition:box-shadow .3s,opacity .3s}
+button:hover{box-shadow:0 0 16px rgba(247,37,133,.4)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.btn-sm{padding:8px 14px;font-size:12px}
+.btn-secondary{background:var(--border);color:var(--text)}
+.btn-secondary:hover{box-shadow:0 0 12px rgba(0,245,212,.2)}
+.btn-danger{background:linear-gradient(135deg,#ff006e,#dc3545)}
+.btn-danger:hover{box-shadow:0 0 16px rgba(255,0,110,.4)}
+fieldset{border:1px solid var(--border);padding:14px;margin-bottom:12px;border-radius:6px}
+legend{font-size:12px;color:var(--cyan);padding:0 8px;text-transform:uppercase;letter-spacing:1px}
+small{color:var(--dim);font-size:11px}
+small a{color:var(--cyan)}
+.checkbox-label{display:flex;align-items:center;margin-bottom:10px;cursor:pointer}
+.checkbox-label input[type="checkbox"]{width:auto;margin-right:10px;accent-color:var(--cyan)}
+.checkbox-label span{font-size:14px;color:var(--text)}
+.status-bar{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.status-bar .stat{font-size:13px}
+.status-bar .stat b{color:var(--cyan)}
+.flex-row{display:flex;gap:8px;align-items:flex-end}
+.flex-row>*{flex:1}
+#toast-box{position:fixed;top:16px;right:16px;z-index:999;display:flex;flex-direction:column;gap:8px}
+.toast{padding:12px 18px;border-radius:8px;font-size:13px;color:#fff;animation:slideIn .3s;max-width:320px;word-break:break-word}
+.toast.ok{background:rgba(0,245,212,.15);border:1px solid var(--cyan);color:var(--cyan)}
+.toast.err{background:rgba(247,37,133,.15);border:1px solid var(--pink);color:var(--pink)}
+@keyframes slideIn{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}
+.result-box{padding:10px;border-radius:6px;margin:10px 0;font-size:13px;display:none}
+.result-box.ok{background:rgba(0,245,212,.1);border:1px solid var(--cyan);color:var(--cyan)}
+.result-box.err{background:rgba(247,37,133,.1);border:1px solid var(--pink);color:var(--pink)}
+footer{text-align:center;margin-top:24px;color:var(--dim);font-size:11px;letter-spacing:.5px}
+</style>
 </head>
 <body>
-    <header>
-        <h1>ESP32 E-Ink Dashboard</h1>
-        <p>Configuration Interface v0.1.0</p>
-    </header>
 
-    <section class="status">
-        <h2>System Status</h2>
-        <p>WiFi: <span>Connected</span></p>
-        <p>IP Address: <span id="ip">Check network settings</span></p>
-        <p>Free Memory: <span>~40KB</span></p>
-        <form action="/refresh" method="post" style="margin-top: 10px;">
-            <button type="submit">Trigger Manual Update</button>
-        </form>
-    </section>
+<header>
+<h1>ESP32 E-Ink Dashboard</h1>
+<p>Configuration Interface</p>
+</header>
 
-    <section>
-        <h2>WiFi Configuration</h2>
-        <form action="/config/wifi" method="post">
-            <label>Network SSID:
-                <input type="text" name="ssid" required maxlength="32" placeholder="YourNetworkName">
-            </label>
-            <label>Password:
-                <input type="password" name="password" required maxlength="64" placeholder="YourPassword">
-            </label>
-            <button type="submit">Save WiFi Settings</button>
-        </form>
-        <small>Device will reconnect after saving new WiFi credentials</small>
-    </section>
+<div id="toast-box"></div>
 
-    <section>
-        <h2>Google Account Authorization</h2>
-        <p style="margin-bottom:15px;color:#555">Authorize access to your Google Calendar and Tasks:</p>
-        <div id="oauth-link" style="display:none;background:#e8f4f8;padding:15px;border-radius:4px;margin-bottom:15px;">
-            <p><strong>Step 1:</strong> Click the link below to authorize with Google:</p>
-            <p style="margin:10px 0"><a id="oauth-url" href="#" target="_blank" style="font-weight:bold;word-break:break-all">Authorize with Google</a></p>
-            <p><strong>Step 2:</strong> After authorizing, you'll be redirected to a page that won't load. Copy the <strong>entire URL</strong> from the address bar and paste it below.</p>
-            <p style="font-size:12px;color:#777;margin-top:5px">The URL will look like: <code>http://localhost/?code=4/0Abc...&scope=...</code></p>
-        </div>
-        <div id="oauth-code-form" style="display:none;margin-bottom:15px;">
-            <label>Paste the redirect URL from your address bar:
-                <input type="text" id="oauth-code-input" placeholder="http://localhost/?code=4/0AbC...&scope=..." style="font-family:monospace">
-            </label>
-            <button id="oauth-submit-btn" onclick="oauthSubmit()" style="background:#28a745">Submit</button>
-        </div>
-        <div id="oauth-result" style="display:none;padding:10px;border-radius:4px;margin-bottom:15px"></div>
-        <button id="oauth-start-btn" onclick="oauthStart()">Authorize Google Account</button>
-        <script>
-        function oauthStart() {
-            var btn = document.getElementById('oauth-start-btn');
-            btn.disabled = true; btn.textContent = 'Getting auth link...';
-            document.getElementById('oauth-result').style.display = 'none';
-            fetch('/oauth/start', {method:'POST'}).then(function(r){return r.json()}).then(function(d){
-                btn.disabled = false; btn.textContent = 'Authorize Google Account';
-                if(d.error){
-                    showResult(d.error, true);
-                } else if(d.auth_url){
-                    document.getElementById('oauth-url').href = d.auth_url;
-                    document.getElementById('oauth-link').style.display = 'block';
-                    document.getElementById('oauth-code-form').style.display = 'block';
-                }
-            }).catch(function(e){
-                btn.disabled = false; btn.textContent = 'Authorize Google Account';
-                showResult('Request failed: ' + e, true);
-            });
-        }
-        function extractCode(input) {
-            input = input.trim();
-            if(input.indexOf('http') === 0 || input.indexOf('localhost') === 0) {
-                var match = input.match(/[?&]code=([^&]+)/);
-                if(match) return decodeURIComponent(match[1]);
-            }
-            return input;
-        }
-        function oauthSubmit() {
-            var raw = document.getElementById('oauth-code-input').value.trim();
-            if(!raw){ showResult('Please paste the redirect URL.', true); return; }
-            var code = extractCode(raw);
-            var btn = document.getElementById('oauth-submit-btn');
-            btn.disabled = true; btn.textContent = 'Exchanging code...';
-            fetch('/oauth/complete', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'code='+encodeURIComponent(code)}).then(function(r){return r.json()}).then(function(d){
-                btn.disabled = false; btn.textContent = 'Submit';
-                if(d.error){
-                    showResult(d.error, true);
-                } else if(d.status === 'success'){
-                    showResult(d.message, false);
-                    document.getElementById('oauth-link').style.display = 'none';
-                    document.getElementById('oauth-code-form').style.display = 'none';
-                } else {
-                    showResult(d.message || 'Unknown error', true);
-                }
-            }).catch(function(e){
-                btn.disabled = false; btn.textContent = 'Submit';
-                showResult('Request failed: ' + e, true);
-            });
-        }
-        function showResult(msg, isError) {
-            var el = document.getElementById('oauth-result');
-            el.style.display = 'block';
-            el.style.background = isError ? '#fff5f5' : '#f0fff0';
-            el.style.borderLeft = '4px solid ' + (isError ? '#dc3545' : '#28a745');
-            el.textContent = msg;
-        }
-        </script>
-    </section>
+<div class="grid">
 
-    <section>
-        <h2>Weather</h2>
-        <form id="weather-form" action="/config/weather" method="post">
-            <label>API Key:
-                <input type="text" name="api_key" id="weather-api-key" required maxlength="64" placeholder="Your OpenWeather API key">
-            </label>
-            <fieldset>
-                <legend>Location</legend>
-                <div style="display:flex;gap:8px;margin-bottom:8px">
-                    <input type="text" id="city-input" placeholder="City name" style="flex:1;margin-bottom:0">
-                    <button type="button" onclick="lookupCity()" style="white-space:nowrap">Look up</button>
-                </div>
-                <div id="lookup-result" style="display:none;margin-bottom:10px;padding:6px;font-size:13px"></div>
-                <div style="display:flex;gap:8px">
-                    <label style="flex:1">Latitude:
-                        <input type="number" name="lat" id="weather-lat" required step="0.0001" min="-90" max="90" placeholder="32.0741">
-                    </label>
-                    <label style="flex:1">Longitude:
-                        <input type="number" name="lon" id="weather-lon" required step="0.0001" min="-180" max="180" placeholder="34.7748">
-                    </label>
-                </div>
-            </fieldset>
-            <label>Temperature Units:
-                <select name="units">
-                    <option value="metric">Celsius</option>
-                    <option value="imperial">Fahrenheit</option>
-                </select>
-            </label>
-            <button type="submit">Save Weather Settings</button>
-        </form>
-        <small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier)</small>
-        <hr style="margin:20px 0;border:none;border-top:1px solid #ddd">
-        <form action="/config/weather_display" method="post">
-            <label>Weather Display Style:
-                <select name="display_mode">
-                    <option value="sparse">Sparse (icon + temp)</option>
-                    <option value="dense">Dense (detailed)</option>
-                </select>
-            </label>
-            <button type="submit">Save Display Style</button>
-        </form>
-        <script>
-        function lookupCity() {
-            var city = document.getElementById('city-input').value.trim();
-            var key = document.getElementById('weather-api-key').value.trim();
-            if (!city) { showLookup('Enter a city name', true); return; }
-            if (!key) { showLookup('Enter API key first', true); return; }
-            showLookup('Looking up...', false);
-            fetch('http://api.openweathermap.org/geo/1.0/direct?q=' + encodeURIComponent(city) + '&limit=1&appid=' + key)
-                .then(function(r) { return r.json(); })
-                .then(function(data) {
-                    if (data.length === 0) { showLookup('City not found', true); return; }
-                    var loc = data[0];
-                    document.getElementById('weather-lat').value = loc.lat.toFixed(4);
-                    document.getElementById('weather-lon').value = loc.lon.toFixed(4);
-                    showLookup(loc.name + (loc.state ? ', ' + loc.state : '') + ', ' + loc.country, false);
-                })
-                .catch(function() { showLookup('Lookup failed (check API key)', true); });
-        }
-        function showLookup(msg, isError) {
-            var el = document.getElementById('lookup-result');
-            el.style.display = 'block';
-            el.style.background = isError ? '#fff5f5' : '#f0fff0';
-            el.style.borderLeft = '4px solid ' + (isError ? '#dc3545' : '#28a745');
-            el.textContent = msg;
-        }
-        </script>
-    </section>
+<!-- System Status (always expanded, spans 2 cols) -->
+<div class="card span2" style="cursor:default">
+<div style="padding:20px">
+<h3 style="font-size:13px;text-transform:uppercase;letter-spacing:1.5px;color:var(--cyan);margin-bottom:12px">System Status</h3>
+<div class="status-bar">
+<div class="stat">WiFi: <b>Connected</b></div>
+<div class="stat">IP: <b id="ip">—</b></div>
+<div class="stat">Memory: <b>~40KB free</b></div>
+</div>
+<button class="btn-sm" onclick="submitAction('/refresh')">Trigger Manual Update</button>
+</div>
+</div>
 
-    <section>
-        <h2>Update Schedule</h2>
-        <form action="/config/schedule" method="post">
-            <label>Update Interval (minutes):
-                <input type="number" name="interval" min="5" max="1440" value="10" required>
-            </label>
+<!-- WiFi -->
+<div class="card" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon">&#128246;</div>
+<div class="info"><h3>WiFi</h3><p>Network credentials</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<form onsubmit="event.preventDefault();submitForm(this,'/config/wifi')">
+<label>Network SSID</label>
+<input type="text" name="ssid" required maxlength="32" placeholder="YourNetworkName">
+<label>Password</label>
+<input type="password" name="password" required maxlength="64" placeholder="YourPassword">
+<button type="submit">Save WiFi Settings</button>
+</form>
+<small>Device will reconnect after saving new WiFi credentials</small>
+</div>
+</div>
 
-            <fieldset>
-                <legend>Sleep Schedule</legend>
-                <label>Sleep Start Time:
-                    <input type="time" name="sleep_start" value="19:00" required>
-                </label>
-                <label>Sleep End Time:
-                    <input type="time" name="sleep_end" value="08:00" required>
-                </label>
-            </fieldset>
+<!-- Google OAuth -->
+<div class="card" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon">&#128272;</div>
+<div class="info"><h3>Google Account</h3><p>Calendar &amp; Tasks authorization</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<p style="margin-bottom:12px;font-size:13px;color:var(--dim)">Authorize access to your Google Calendar and Tasks:</p>
+<div id="oauth-link" style="display:none;background:rgba(0,245,212,.06);padding:14px;border-radius:6px;margin-bottom:12px;border:1px solid rgba(0,245,212,.15)">
+<p style="font-size:13px"><b>Step 1:</b> Click to authorize with Google:</p>
+<p style="margin:8px 0"><a id="oauth-url" href="#" target="_blank" style="color:var(--cyan);font-weight:bold;word-break:break-all">Authorize with Google</a></p>
+<p style="font-size:13px"><b>Step 2:</b> Copy the redirect URL and paste below.</p>
+<p style="font-size:11px;color:var(--dim);margin-top:4px">URL looks like: <code style="color:var(--pink)">http://localhost/?code=4/0Abc...&amp;scope=...</code></p>
+</div>
+<div id="oauth-code-form" style="display:none;margin-bottom:12px">
+<label>Paste redirect URL</label>
+<input type="text" id="oauth-code-input" placeholder="http://localhost/?code=4/0AbC...&scope=..." style="font-family:monospace">
+<button id="oauth-submit-btn" onclick="oauthSubmit()" class="btn-sm" style="background:var(--cyan);color:var(--bg)">Submit Code</button>
+</div>
+<div id="oauth-result" class="result-box"></div>
+<button id="oauth-start-btn" onclick="oauthStart()">Authorize Google Account</button>
+</div>
+</div>
 
-            <button type="submit">Save Schedule</button>
-        </form>
-    </section>
+<!-- Weather -->
+<div class="card" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon">&#9748;</div>
+<div class="info"><h3>Weather</h3><p>API key &amp; location</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<form onsubmit="event.preventDefault();submitForm(this,'/config/weather')">
+<label>API Key</label>
+<input type="text" name="api_key" id="weather-api-key" required maxlength="64" placeholder="Your OpenWeather API key">
+<fieldset>
+<legend>Location</legend>
+<div class="flex-row" style="margin-bottom:8px">
+<div><input type="text" id="city-input" placeholder="City name" style="margin-bottom:0"></div>
+<div style="flex:0 0 auto"><button type="button" class="btn-sm btn-secondary" onclick="lookupCity()">Look up</button></div>
+</div>
+<div id="lookup-result" class="result-box"></div>
+<div class="flex-row">
+<div><label>Latitude</label><input type="number" name="lat" id="weather-lat" required step="0.0001" min="-90" max="90" placeholder="32.0741"></div>
+<div><label>Longitude</label><input type="number" name="lon" id="weather-lon" required step="0.0001" min="-180" max="180" placeholder="34.7748"></div>
+</div>
+</fieldset>
+<label>Temperature Units</label>
+<select name="units">
+<option value="metric">Celsius</option>
+<option value="imperial">Fahrenheit</option>
+</select>
+<button type="submit">Save Weather Settings</button>
+</form>
+<small>Get API key from <a href="https://openweathermap.org/api" target="_blank">OpenWeatherMap</a> (free tier)</small>
+<hr style="margin:16px 0;border:none;border-top:1px solid var(--border)">
+<form onsubmit="event.preventDefault();submitForm(this,'/config/weather_display')">
+<label>Weather Display Style</label>
+<select name="display_mode">
+<option value="sparse">Sparse (icon + temp)</option>
+<option value="dense">Dense (detailed)</option>
+</select>
+<button type="submit" class="btn-sm">Save Display Style</button>
+</form>
+</div>
+</div>
 
-    <section>
-        <h2>Display Layout</h2>
-        <form action="/config/layout" method="post">
-            <div class="checkbox-label">
-                <input type="checkbox" name="show_calendar" value="1" id="show_cal" checked>
-                <label for="show_cal" style="font-weight: normal; margin-bottom: 0;">Show Calendar Events</label>
-            </div>
-            <div class="checkbox-label">
-                <input type="checkbox" name="show_tasks" value="1" id="show_tasks" checked>
-                <label for="show_tasks" style="font-weight: normal; margin-bottom: 0;">Show Tasks</label>
-            </div>
-            <div class="checkbox-label">
-                <input type="checkbox" name="show_weather" value="1" id="show_weather" checked>
-                <label for="show_weather" style="font-weight: normal; margin-bottom: 0;">Show Weather</label>
-            </div>
-            <label>Max Calendar Events (1-10):
-                <input type="number" name="max_calendar" min="1" max="10" value="5" required>
-            </label>
-            <label>Max Tasks (1-10):
-                <input type="number" name="max_tasks" min="1" max="10" value="7" required>
-            </label>
+<!-- Schedule -->
+<div class="card" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon">&#9200;</div>
+<div class="info"><h3>Schedule</h3><p>Update interval &amp; sleep</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<form onsubmit="event.preventDefault();submitForm(this,'/config/schedule')">
+<label>Update Interval (minutes)</label>
+<input type="number" name="interval" min="5" max="1440" value="10" required>
+<fieldset>
+<legend>Sleep Schedule</legend>
+<label>Sleep Start</label>
+<input type="time" name="sleep_start" value="19:00" required>
+<label>Sleep End</label>
+<input type="time" name="sleep_end" value="08:00" required>
+</fieldset>
+<button type="submit">Save Schedule</button>
+</form>
+</div>
+</div>
 
-            <button type="submit">Save Layout Settings</button>
-        </form>
-    </section>
+<!-- Display Layout -->
+<div class="card" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon">&#9638;</div>
+<div class="info"><h3>Layout</h3><p>Widget visibility &amp; limits</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<form onsubmit="event.preventDefault();submitForm(this,'/config/layout')">
+<label class="checkbox-label"><input type="checkbox" name="show_calendar" value="1" checked><span>Show Calendar Events</span></label>
+<label class="checkbox-label"><input type="checkbox" name="show_tasks" value="1" checked><span>Show Tasks</span></label>
+<label class="checkbox-label"><input type="checkbox" name="show_weather" value="1" checked><span>Show Weather</span></label>
+<label>Max Calendar Events (1-10)</label>
+<input type="number" name="max_calendar" min="1" max="10" value="5" required>
+<label>Max Tasks (1-10)</label>
+<input type="number" name="max_tasks" min="1" max="10" value="7" required>
+<button type="submit">Save Layout Settings</button>
+</form>
+</div>
+</div>
 
-    <section class="danger">
-        <h2>Danger Zone</h2>
-        <p>Factory reset will erase all saved configurations including WiFi credentials.</p>
-        <form action="/reset" method="post" onsubmit="return confirm('Are you sure? This will erase ALL settings and you will need to reconfigure the device.');" style="margin-top: 10px;">
-            <button type="submit" class="danger-button">Factory Reset</button>
-        </form>
-    </section>
+<!-- Danger Zone -->
+<div class="card" style="border-color:rgba(255,0,110,.3)" onclick="flipCard(this,event)">
+<div class="card-front">
+<div class="icon" style="background:rgba(255,0,110,.15)">&#9888;</div>
+<div class="info"><h3 style="color:var(--pink)">Danger Zone</h3><p>Factory reset</p></div>
+<div class="arrow">&#9654;</div>
+</div>
+<div class="card-back">
+<div class="close-row"><button class="close-btn" onclick="closeCard(this,event)">&times;</button></div>
+<p style="font-size:13px;color:var(--dim);margin-bottom:12px">Factory reset will erase all saved configurations including WiFi credentials.</p>
+<button class="btn-danger" onclick="if(confirm('Are you sure? This will erase ALL settings and you will need to reconfigure the device.'))submitAction('/reset')">Factory Reset</button>
+</div>
+</div>
 
-    <footer style="text-align: center; margin-top: 30px; color: #777; font-size: 12px;">
-        <p>ESP32 E-Ink Dashboard | Phase 3: Network &amp; Web Server</p>
-    </footer>
+</div>
+
+<footer>
+<p>ESP32 E-Ink Dashboard</p>
+</footer>
+
+<script>
+function flipCard(card,e){
+if(card.classList.contains('open'))return;
+if(e.target.closest('.card-back')||e.target.closest('button')||e.target.closest('a')||e.target.closest('input')||e.target.closest('select'))return;
+card.classList.add('open');
+}
+function closeCard(btn,e){
+e.stopPropagation();
+btn.closest('.card').classList.remove('open');
+}
+function toast(msg,ok){
+var el=document.createElement('div');
+el.className='toast '+(ok?'ok':'err');
+el.textContent=msg;
+document.getElementById('toast-box').appendChild(el);
+setTimeout(function(){el.style.opacity='0';el.style.transition='opacity .3s';setTimeout(function(){el.remove()},300)},3000);
+}
+function submitForm(form,url){
+var fd=new FormData(form);
+var body=new URLSearchParams(fd).toString();
+fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+.then(function(r){return r.json()})
+.then(function(d){
+if(d.error)toast(d.error,false);
+else toast(d.message||'Saved!',true);
+})
+.catch(function(e){toast('Request failed: '+e,false)});
+}
+function submitAction(url){
+fetch(url,{method:'POST'})
+.then(function(r){return r.json()})
+.then(function(d){
+if(d.error)toast(d.error,false);
+else toast(d.message||'Done!',true);
+})
+.catch(function(e){toast('Request failed: '+e,false)});
+}
+function oauthStart(){
+var btn=document.getElementById('oauth-start-btn');
+btn.disabled=true;btn.textContent='Getting auth link...';
+hideResult('oauth-result');
+fetch('/oauth/start',{method:'POST'}).then(function(r){return r.json()}).then(function(d){
+btn.disabled=false;btn.textContent='Authorize Google Account';
+if(d.error){showResult('oauth-result',d.error,false)}
+else if(d.auth_url){
+document.getElementById('oauth-url').href=d.auth_url;
+document.getElementById('oauth-link').style.display='block';
+document.getElementById('oauth-code-form').style.display='block';
+}
+}).catch(function(e){
+btn.disabled=false;btn.textContent='Authorize Google Account';
+showResult('oauth-result','Request failed: '+e,false);
+});
+}
+function extractCode(input){
+input=input.trim();
+if(input.indexOf('http')===0||input.indexOf('localhost')===0){
+var m=input.match(/[?&]code=([^&]+)/);
+if(m)return decodeURIComponent(m[1]);
+}
+return input;
+}
+function oauthSubmit(){
+var raw=document.getElementById('oauth-code-input').value.trim();
+if(!raw){showResult('oauth-result','Please paste the redirect URL.',false);return}
+var code=extractCode(raw);
+var btn=document.getElementById('oauth-submit-btn');
+btn.disabled=true;btn.textContent='Exchanging code...';
+fetch('/oauth/complete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)}).then(function(r){return r.json()}).then(function(d){
+btn.disabled=false;btn.textContent='Submit Code';
+if(d.error){showResult('oauth-result',d.error,false)}
+else if(d.status==='success'){
+showResult('oauth-result',d.message,true);
+document.getElementById('oauth-link').style.display='none';
+document.getElementById('oauth-code-form').style.display='none';
+}else{showResult('oauth-result',d.message||'Unknown error',false)}
+}).catch(function(e){
+btn.disabled=false;btn.textContent='Submit Code';
+showResult('oauth-result','Request failed: '+e,false);
+});
+}
+function showResult(id,msg,ok){
+var el=document.getElementById(id);
+el.style.display='block';
+el.className='result-box '+(ok?'ok':'err');
+el.textContent=msg;
+}
+function hideResult(id){document.getElementById(id).style.display='none'}
+function lookupCity(){
+var city=document.getElementById('city-input').value.trim();
+var key=document.getElementById('weather-api-key').value.trim();
+if(!city){showResult('lookup-result','Enter a city name',false);return}
+if(!key){showResult('lookup-result','Enter API key first',false);return}
+showResult('lookup-result','Looking up...',true);
+fetch('http://api.openweathermap.org/geo/1.0/direct?q='+encodeURIComponent(city)+'&limit=1&appid='+key)
+.then(function(r){return r.json()})
+.then(function(data){
+if(data.length===0){showResult('lookup-result','City not found',false);return}
+var loc=data[0];
+document.getElementById('weather-lat').value=loc.lat.toFixed(4);
+document.getElementById('weather-lon').value=loc.lon.toFixed(4);
+showResult('lookup-result',loc.name+(loc.state?', '+loc.state:'')+', '+loc.country,true);
+})
+.catch(function(){showResult('lookup-result','Lookup failed (check API key)',false)});
+}
+</script>
 </body>
 </html>
