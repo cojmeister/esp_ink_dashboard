@@ -45,6 +45,11 @@ static TASKS_DATA: CriticalSectionMutex<RefCell<Option<TaskList>>> =
 static SNTP_TIME: CriticalSectionMutex<RefCell<Option<esp_ink_dashboard::network::SntpTime>>> =
     CriticalSectionMutex::new(RefCell::new(None));
 
+// UTC offset in seconds, updated from OpenWeatherMap's timezone field (DST-aware).
+// Default 7200 = UTC+2 (Israel Standard Time), updated to 10800 = UTC+3 in summer.
+static TZ_OFFSET_SECS: CriticalSectionMutex<RefCell<i32>> =
+    CriticalSectionMutex::new(RefCell::new(2 * 3600));
+
 // Instant when SNTP was synced, used to compute current time via elapsed duration
 static SNTP_SYNC_INSTANT: CriticalSectionMutex<RefCell<Option<embassy_time::Instant>>> =
     CriticalSectionMutex::new(RefCell::new(None));
@@ -253,10 +258,11 @@ async fn main(spawner: Spawner) {
             // Sync time via SNTP
             match esp_ink_dashboard::network::sntp::sync_time(*stack_ref).await {
                 Ok(time) => {
-                    let local = time.to_jerusalem();
+                    let tz = TZ_OFFSET_SECS.lock(|cell| *cell.borrow());
+                    let local = time.to_local(tz);
                     info!(
-                        "SNTP synced: {}-{:02}-{:02} {:02}:{:02} (Jerusalem)",
-                        local.year, local.month, local.day, local.hour, local.minute
+                        "SNTP synced: {}-{:02}-{:02} {:02}:{:02} (UTC+{})",
+                        local.year, local.month, local.day, local.hour, local.minute, tz / 3600
                     );
                     SNTP_TIME.lock(|cell| {
                         *cell.borrow_mut() = Some(time);
@@ -465,8 +471,9 @@ async fn main(spawner: Spawner) {
             .unwrap_or(esp_ink_dashboard::storage::WeatherDisplayMode::Sparse);
 
         // Build DateTime from current time
+        let tz = TZ_OFFSET_SECS.lock(|cell| *cell.borrow());
         let datetime = if let Some(t) = current_sntp {
-            let local = t.to_jerusalem();
+            let local = t.to_local(tz);
             use esp_ink_dashboard::layout::{DateTime, DayOfWeek};
             DateTime {
                 year: local.year,
@@ -491,7 +498,7 @@ async fn main(spawner: Spawner) {
         // Build last_update from the last successful fetch time (not current time)
         let last_fetch_sntp = LAST_FETCH_TIME.lock(|cell| *cell.borrow());
         let last_update_dt = if let Some(ft) = last_fetch_sntp {
-            let local = ft.to_jerusalem();
+            let local = ft.to_local(tz);
             use esp_ink_dashboard::layout::{DateTime as DT, DayOfWeek as DOW};
             DT {
                 year: local.year,
@@ -530,7 +537,7 @@ async fn main(spawner: Spawner) {
         // Determine if current time is in the configured sleep window
         let in_sleep_window = current_sntp
             .map(|t| {
-                let local = t.to_jerusalem();
+                let local = t.to_local(tz);
                 let mins = (local.hour as u16) * 60 + (local.minute as u16);
                 ConfigManager::new()
                     .ok()
@@ -560,7 +567,7 @@ async fn main(spawner: Spawner) {
         #[cfg(feature = "deep-sleep")]
         {
             if let Some(t) = current_sntp {
-                let local = t.to_jerusalem();
+                let local = t.to_local(tz);
                 let mut cm = ConfigManager::new().ok();
                 let schedule = cm
                     .as_mut()
@@ -691,13 +698,17 @@ async fn calendar_fetch_task(
                 _ => None,
             };
             if let Some(t) = current {
-                let local = t.to_jerusalem();
+                let tz = TZ_OFFSET_SECS.lock(|cell| *cell.borrow());
+                let local = t.to_local(tz);
+                let tz_hours = tz / 3600;
+                let tz_mins = ((tz % 3600) / 60).unsigned_abs();
                 let mut s = heapless::String::<32>::new();
                 let _ = core::fmt::Write::write_fmt(
                     &mut s,
                     format_args!(
-                        "{}-{:02}-{:02}T{:02}:{:02}:00+02:00",
-                        local.year, local.month, local.day, local.hour, local.minute
+                        "{}-{:02}-{:02}T{:02}:{:02}:00{:+03}:{:02}",
+                        local.year, local.month, local.day, local.hour, local.minute,
+                        tz_hours, tz_mins
                     ),
                 );
                 s
@@ -1068,6 +1079,9 @@ async fn weather_fetch_task(
         }
 
         // 3. Store and signal display (non-blocking)
+        TZ_OFFSET_SECS.lock(|cell| {
+            *cell.borrow_mut() = weather_data.timezone_offset_secs;
+        });
         WEATHER_DATA.lock(|cell| {
             *cell.borrow_mut() = Some(weather_data);
         });

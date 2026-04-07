@@ -21,6 +21,7 @@ pub struct Weather {
     pub sunrise_minute: u8,
     pub sunset_hour: u8,
     pub sunset_minute: u8,
+    pub timezone_offset_secs: i32, // UTC offset from OpenWeatherMap (DST-aware)
 }
 
 // Use HTTP (not HTTPS) — embedded-tls cipher suites are rejected by
@@ -103,6 +104,7 @@ pub fn parse_current_response(json: &str) -> Result<Weather, ()> {
         sunrise_minute,
         sunset_hour,
         sunset_minute,
+        timezone_offset_secs: tz_offset as i32,
     })
 }
 
@@ -689,6 +691,7 @@ mod tests {
             sunrise_minute: 30,
             sunset_hour: 17,
             sunset_minute: 45,
+            timezone_offset_secs: 7200,
         };
 
         update_weather_from_forecast(&mut w, json);
@@ -713,6 +716,7 @@ mod tests {
             sunrise_minute: 30,
             sunset_hour: 17,
             sunset_minute: 45,
+            timezone_offset_secs: 7200,
         };
         update_weather_from_forecast(&mut w, json);
         // Should keep defaults when no data
@@ -737,6 +741,7 @@ mod tests {
             sunrise_minute: 30,
             sunset_hour: 17,
             sunset_minute: 45,
+            timezone_offset_secs: 7200,
         };
         update_weather_from_forecast(&mut w, json);
         assert_eq!(w.temp_min, 20); // unchanged
@@ -811,6 +816,7 @@ mod tests {
             sunrise_minute: 30,
             sunset_hour: 17,
             sunset_minute: 45,
+            timezone_offset_secs: 7200,
         };
 
         update_weather_from_forecast(&mut w, json);

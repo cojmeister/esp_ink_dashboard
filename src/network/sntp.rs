@@ -9,8 +9,8 @@ use embassy_net::{udp, Stack};
 /// Seconds between NTP epoch (1900-01-01) and Unix epoch (1970-01-01)
 const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
 
-/// Jerusalem timezone offset in seconds (UTC+2, no DST calc)
-const JERUSALEM_OFFSET_SECS: i64 = 2 * 3600;
+/// Default Jerusalem offset (UTC+2) used before weather data provides the real offset
+const DEFAULT_JERUSALEM_OFFSET_SECS: i32 = 2 * 3600;
 
 /// NTP pool server
 #[cfg(feature = "embedded")]
@@ -24,10 +24,17 @@ pub struct SntpTime {
 }
 
 impl SntpTime {
-    /// Convert to a local DateTime (Jerusalem, UTC+2)
-    pub fn to_jerusalem(&self) -> LocalDateTime {
-        let local_secs = self.unix_secs as i64 + JERUSALEM_OFFSET_SECS;
+    /// Convert to a local DateTime using the given UTC offset (in seconds).
+    /// The offset comes from OpenWeatherMap's `timezone` field and is DST-aware.
+    pub fn to_local(&self, offset_secs: i32) -> LocalDateTime {
+        let local_secs = self.unix_secs as i64 + offset_secs as i64;
         LocalDateTime::from_unix_secs(local_secs as u64)
+    }
+
+    /// Convert to Jerusalem time using default UTC+2.
+    /// Prefer `to_local()` with the weather-provided offset for DST correctness.
+    pub fn to_jerusalem(&self) -> LocalDateTime {
+        self.to_local(DEFAULT_JERUSALEM_OFFSET_SECS)
     }
 }
 
@@ -217,13 +224,18 @@ mod tests {
 
     #[test]
     fn test_jerusalem_offset() {
-        // 2026-02-14T10:30:00 UTC -> 12:30 Jerusalem (UTC+2)
+        // 2026-02-14T10:30:00 UTC -> 12:30 Jerusalem (UTC+2 winter)
         let sntp = SntpTime {
             unix_secs: 1771065000, // ~10:30 UTC on Feb 14
         };
-        let local = sntp.to_jerusalem();
+        let local = sntp.to_local(2 * 3600);
         assert_eq!(local.hour, 12);
         assert_eq!(local.minute, 30);
+
+        // Same time with UTC+3 (summer) -> 13:30
+        let local_summer = sntp.to_local(3 * 3600);
+        assert_eq!(local_summer.hour, 13);
+        assert_eq!(local_summer.minute, 30);
     }
 
     #[test]

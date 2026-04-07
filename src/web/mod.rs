@@ -351,23 +351,12 @@ pub mod server {
                             Ok(_) => {
                                 info!("WiFi config saved: {}", ssid.as_str());
 
-                                // Send reboot page
-                                let html = format_no_std!(
-                                    "<html><body style='font-family:Arial;text-align:center;padding:50px'>\
-                                    <h1>WiFi Configured!</h1>\
-                                    <p>Saved network: <b>{}</b></p>\
-                                    <p>The device will reboot in 2 seconds.</p>\
-                                    <p>Disconnect from ESP32-Dashboard and connect to your WiFi network, then visit the device's new IP address.</p>\
-                                    </body></html>",
+                                // Send JSON response before reboot
+                                let json = format_no_std!(
+                                    r#"{{"status":"ok","message":"WiFi configured! Rebooting...","ssid":"{}"}}"#,
                                     ssid.as_str()
                                 );
-                                let response = format_no_std!(
-                                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                                    html.len(),
-                                    html
-                                );
-                                socket.write_all(response.as_bytes()).await?;
-                                socket.flush().await?;
+                                self.send_json_response(socket, 200, json.as_str()).await?;
 
                                 // Wait for response to be sent, then reboot
                                 embassy_time::Timer::after(Duration::from_secs(2)).await;
@@ -985,19 +974,8 @@ pub mod server {
 
             match self.config_manager.factory_reset() {
                 Ok(_) => {
-                    let html =
-                        "<html><body style='font-family:Arial;text-align:center;padding:50px'>\
-                        <h1>Factory Reset Complete</h1>\
-                        <p>All configuration has been erased.</p>\
-                        <p>The device will reboot in 2 seconds into AP setup mode.</p>\
-                        </body></html>";
-                    let response = format_no_std!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        html.len(),
-                        html
-                    );
-                    socket.write_all(response.as_bytes()).await?;
-                    socket.flush().await?;
+                    let json = r#"{"status":"ok","message":"Factory reset complete. Rebooting..."}"#;
+                    self.send_json_response(socket, 200, json).await?;
 
                     embassy_time::Timer::after(Duration::from_secs(2)).await;
                     info!("Rebooting after factory reset...");
@@ -1038,18 +1016,11 @@ pub mod server {
             socket: &mut TcpSocket<'_>,
             message: &str,
         ) -> Result<(), embassy_net::tcp::Error> {
-            let html = format_no_std!(
-                "<html><body><h1>Success</h1><p>{}</p><a href='/'>Back to configuration</a></body></html>",
+            let json = format_no_std!(
+                r#"{{"status":"ok","message":"{}"}}"#,
                 message
             );
-            let response = format_no_std!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
-                html.len(),
-                html
-            );
-            socket.write_all(response.as_bytes()).await?;
-            socket.flush().await?;
-            Ok(())
+            self.send_json_response(socket, 200, json.as_str()).await
         }
 
         async fn send_error_response(
@@ -1057,18 +1028,11 @@ pub mod server {
             socket: &mut TcpSocket<'_>,
             message: &str,
         ) -> Result<(), embassy_net::tcp::Error> {
-            let html = format_no_std!(
-                "<html><body><h1>Error</h1><p>{}</p><a href='/'>Back to configuration</a></body></html>",
+            let json = format_no_std!(
+                r#"{{"error":"{}"}}"#,
                 message
             );
-            let response = format_no_std!(
-                "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
-                html.len(),
-                html
-            );
-            socket.write_all(response.as_bytes()).await?;
-            socket.flush().await?;
-            Ok(())
+            self.send_json_response(socket, 400, json.as_str()).await
         }
 
         async fn send_json_response(

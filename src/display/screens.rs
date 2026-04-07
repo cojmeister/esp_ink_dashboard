@@ -531,6 +531,7 @@ mod tests {
             sunrise_minute: 15,
             sunset_hour: 19,
             sunset_minute: 42,
+            timezone_offset_secs: 7200,
         }
     }
 
