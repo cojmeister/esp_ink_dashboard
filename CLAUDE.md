@@ -1,10 +1,10 @@
 # ESP32 E-Ink Dashboard Project
 
 ## Overview
-An embedded Rust application for ESP32 that displays a personal dashboard on a WeAct Studio 4.2" e-ink display. The system fetches data from Google Calendar, Google Tasks, weather services, and provides commute information, with a web-based configuration interface and OTA update capability.
+An embedded Rust application for ESP32-C6 that displays a personal dashboard on a WeAct Studio 4.2" e-ink display. The system fetches data from Google Calendar, Google Tasks, and weather services, with a web-based configuration interface and OTA update capability.
 
 ## Target Hardware
-- **Microcontroller**: ESP32 (vanilla ESP32, not S2/S3/C3)
+- **Microcontroller**: ESP32-C6 (RISC-V, QSZNTEC Super Mini)
 - **Display**: WeAct Studio 4.2" e-ink display (monochrome)
 - **Connectivity**: WiFi (802.11 b/g/n)
 - **Storage**: Flash with partitions for OTA, NVS for configuration/tokens
@@ -53,7 +53,6 @@ src/
 │   ├── google_calendar.rs   # Google Calendar API
 │   ├── google_tasks.rs      # Google Tasks API
 │   ├── weather.rs           # OpenWeather API
-│   ├── commute.rs           # Google Maps API (optional)
 │   └── oauth.rs             # OAuth2 implementation
 ├── layout/
 │   ├── mod.rs               # Layout engine
@@ -90,7 +89,6 @@ src/
   - OpenWeather API key configuration
   - Update schedule settings (default: 10 minutes)
   - Deep sleep hours (default: 19:00-08:00)
-  - Commute settings (departure location, time threshold)
   - Layout/widget visibility toggles
   - Manual refresh trigger
   - OTA firmware upload
@@ -142,14 +140,7 @@ src/
 - **Data**: Temperature, conditions, icon
 - **Location**: Configured by user (lat/lon or city)
 
-### 8. Commute Time (Optional)
-- **Provider**: Google Maps Distance Matrix API
-- **Condition**: Only if free tier permits
-- **Trigger**: After user-defined hour (default 16:30)
-- **Route**: From current location to home
-- **Display**: Estimated travel time, traffic conditions
-
-### 9. Update Scheduling
+### 8. Update Scheduling
 - **Frequency**: User-configurable (default: 10 minutes)
 - **Implementation**: Embassy timer tasks
 - **Wake from Sleep**: RTC alarm triggers update
@@ -160,7 +151,7 @@ src/
   4. Render to display
   5. Check if sleep window, else schedule next update
 
-### 10. Deep Sleep Management
+### 9. Deep Sleep Management
 - **Schedule**: User-defined hours (default: 19:00-08:00)
 - **Implementation**: ESP32 deep sleep mode with RTC timer
 - **Wake Sources**:
@@ -169,26 +160,25 @@ src/
 - **State Preservation**: NVS persists configuration
 - **Power Consumption**: Target <10μA in deep sleep
 
-### 11. Storage (NVS)
+### 10. Storage (NVS)
 - **Tokens**: OAuth2 access/refresh tokens (encrypted if possible)
 - **Settings**:
   - WiFi credentials
   - API keys (OpenWeather, Google OAuth client ID/secret)
   - Update frequency
   - Sleep schedule
-  - Commute settings
   - Layout preferences
   - `setup_done` flag (u8: 0=incomplete, 1=complete — set when any config is saved via web)
 - **Namespaces**: Separate namespaces for tokens vs settings
 - **Wear Leveling**: Built-in NVS wear leveling
 
-### 12. Layout System
+### 11. Layout System
 - **Initial Template**: Single predefined template
 - **Design**: 4.2" display (400x300 pixels typical)
   - Header: Date, time, weather icon, temperature
   - Left Column: Calendar events (3-5 upcoming)
   - Right Column: Tasks (top 5-7)
-  - Footer: Commute time (if applicable), last update time
+  - Footer: Last update time
 - **Future**: Template selection, widget show/hide
 
 ## Configuration Requirements
@@ -229,8 +219,6 @@ struct ScheduleConfig {
     sleep_start_minute: u8,        // Default: 0
     sleep_end_hour: u8,            // Default: 8
     sleep_end_minute: u8,          // Default: 0
-    commute_check_hour: u8,        // Default: 16
-    commute_check_minute: u8,      // Default: 30
 }
 ```
 
@@ -257,7 +245,7 @@ Running just `cargo test` will not work because Cargo doesn't allow overriding b
 - lib.rs uses `#![cfg_attr(not(test), no_std)]` to enable std during tests
 - Tests are located in `#[cfg(test)]` modules within the source files
 
-**Current test coverage (55 tests):**
+**Current test coverage (146 tests):**
 - Text truncation + bitmap drawing (renderer.rs) - 10 tests
 - Boot screen rendering (screens.rs) - 3 tests
 - DateTime formatting + layout data (layout/mod.rs) - 6 tests
@@ -276,11 +264,11 @@ Running just `cargo test` will not work because Cargo doesn't allow overriding b
 The project requires explicit target specification since `.cargo/config.toml` doesn't set a default target (to enable testing).
 
 ```bash
-# Build for ESP32 (development)
-cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+# Build for ESP32-C6 (development)
+cargo build --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core
 
-# Build for ESP32 (release)
-cargo build --release --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+# Build for ESP32-C6 (release)
+cargo build --release --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core
 
 # Or use the convenience script
 ./build.sh           # development build
@@ -290,9 +278,9 @@ cargo build --release --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
 ### Flashing
 ```bash
 # Manual flash
-espflash flash --monitor --chip esp32 --log-format defmt \
+espflash flash --monitor --chip esp32c6 --log-format defmt \
   --partition-table partitions.csv \
-  target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+  target/riscv32imac-unknown-none-elf/release/esp_ink_dashboard
 
 # Or use the convenience script (builds and flashes)
 ./flash.sh
@@ -300,8 +288,8 @@ espflash flash --monitor --chip esp32 --log-format defmt \
 
 ### Creating OTA Image
 ```bash
-espflash save-image --chip esp32 \
-  target/xtensa-esp32-none-elf/release/esp_ink_dashboard \
+espflash save-image --chip esp32c6 \
+  target/riscv32imac-unknown-none-elf/release/esp_ink_dashboard \
   ota_update.bin
 ```
 
@@ -338,7 +326,6 @@ app1,     app,  ota_1,   0x200000,1984K,
 - [ ] Calendar event fetching and display
 - [ ] Tasks fetching and display
 - [ ] Weather data fetching and display
-- [ ] Commute time calculation
 - [ ] Update scheduling
 - [ ] Deep sleep entry and wake
 - [ ] OTA update upload and reboot

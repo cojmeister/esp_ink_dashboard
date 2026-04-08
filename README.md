@@ -1,6 +1,6 @@
 # ESP32 E-Ink Dashboard
 
-Personal dashboard on a WeAct Studio 4.2" e-ink display, powered by ESP32 with embedded Rust.
+Personal dashboard on a WeAct Studio 4.2" e-ink display, powered by ESP32-C6 with embedded Rust.
 
 ## Quick Start
 
@@ -14,16 +14,16 @@ cargo t
 cargo test --lib --no-default-features
 ```
 
-**11 tests** covering text rendering, date formatting, and data structures.
+**146 tests** covering rendering, date formatting, DNS/mDNS, OAuth, calendar/tasks/weather parsing, NVS storage, and more.
 
-### Building for ESP32
+### Building for ESP32-C6
 
 ```bash
 # Using convenience script
 ./build.sh
 
 # Or manually
-cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
+cargo build --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core
 ```
 
 ### Flashing to Device
@@ -33,10 +33,10 @@ cargo build --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
 ./flash.sh
 
 # Or manually
-cargo build --release --target xtensa-esp32-none-elf -Zbuild-std=alloc,core
-espflash flash --monitor --chip esp32 --log-format defmt \
+cargo build --release --target riscv32imac-unknown-none-elf -Zbuild-std=alloc,core
+espflash flash --monitor --chip esp32c6 --log-format defmt \
   --partition-table partitions.csv \
-  target/xtensa-esp32-none-elf/release/esp_ink_dashboard
+  target/riscv32imac-unknown-none-elf/release/esp_ink_dashboard
 ```
 
 ### Creating an OTA Update Image
@@ -59,7 +59,7 @@ Then upload `ota_update.bin` through the web interface at `http://<device-ip>/` 
 
 - **Display**: WeAct Studio 4.2" e-ink (400x300px)
 - **Connectivity**: WiFi for data fetching
-- **Data Sources**: Google Calendar, Google Tasks, Weather, Commute info
+- **Data Sources**: Google Calendar, Google Tasks, Weather
 - **Updates**: Configurable refresh intervals with deep sleep
 - **Web Config**: Browser-based setup and OAuth flow
 - **OTA**: Over-the-air firmware updates
@@ -82,31 +82,6 @@ src/
 ## Documentation
 
 - **[CLAUDE.md](CLAUDE.md)** - Full project specification and architecture
-- **[TESTING.md](TESTING.md)** - Testing approach and rationale
-- **[TESTING_IMPLEMENTATION.md](TESTING_IMPLEMENTATION.md)** - Technical implementation details
-
-## Development Status
-
-**Phase 1: Display & Layout** ✅ Complete
-
-- Display driver integration
-- Rendering engine
-- Layout system with default template
-- Unit tests for core logic
-
-**Phase 2: Network & Services** 🔄 Planned
-
-- WiFi management
-- HTTP client
-- Google Calendar/Tasks API
-- Weather API integration
-
-**Phase 3: Configuration & OTA** 🔄 Planned
-
-- Web configuration interface
-- OAuth2 flow
-- OTA update system
-- NVS storage
 
 ## Hardware Requirements
 
@@ -135,22 +110,6 @@ Connect the WeAct Studio 4.2" E-Paper display to the QSZNTEC ESP32-C6 Super Mini
 - Only safe GPIOs are used, avoiding strapping (4,5,8,9,15), USB (12,13), flash (18,19), and JTAG (6,7) pins
 - Pin configuration is defined in `src/bin/main.rs:96-106`
 
-<details>
-<summary>Old wiring (ESP32 DevKit V1 - deprecated)</summary>
-
-| E-Paper Pin | Function     | ESP32 DevKit V1 Pin | GPIO Number |
-| ----------- | ------------ | ------------------- | ----------- |
-| VCC         | Power        | 3.3V                | -           |
-| GND         | Ground       | GND                 | -           |
-| SDA (MOSI)  | SPI MOSI     | D23                 | GPIO23      |
-| SCL (SCLK)  | SPI Clock    | D18                 | GPIO18      |
-| CS          | Chip Select  | D5                  | GPIO5       |
-| D/C         | Data/Command | TX2                 | GPIO17      |
-| RES (RST)   | Reset        | RX2                 | GPIO16      |
-| BUSY        | Busy Status  | D4                  | GPIO4       |
-
-</details>
-
 ## Testing Philosophy
 
 This project demonstrates how to unit test `no_std` embedded code:
@@ -159,7 +118,7 @@ This project demonstrates how to unit test `no_std` embedded code:
 - **Hardware-specific code** tested on device (manual/integration)
 - Clean separation via conditional compilation
 
-See [TESTING.md](TESTING.md) for details.
+See [CLAUDE.md](CLAUDE.md) for details.
 
 ## License
 

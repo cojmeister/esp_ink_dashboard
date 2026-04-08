@@ -11,5 +11,14 @@ target/
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
 
+# OS files
+.DS_Store
+
+# Merge remnants
+*.orig
+
+# OTA binaries
+*.bin
+
 # Env files
 .env
