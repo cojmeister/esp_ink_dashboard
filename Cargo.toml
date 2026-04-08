@@ -87,9 +87,6 @@ reqwless = { version = "0.13.0", default-features = false, features = ["embedded
 # Web server
 picoserve = { version = "0.12", default-features = false, optional = true }
 
-[dev-dependencies]
-defmt-test = "0.4"
-
 [features]
 default = ["embedded", "live-clock"]
 deep-sleep = []

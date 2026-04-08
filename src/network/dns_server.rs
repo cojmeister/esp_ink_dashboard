@@ -10,11 +10,13 @@ use defmt::{debug, error, info, warn};
 #[cfg(feature = "embedded")]
 use embassy_net::{udp::UdpSocket, Stack};
 
+#[cfg(any(feature = "embedded", test))]
 const AP_IP: [u8; 4] = [192, 168, 4, 1];
 
 /// Scan past a DNS label-encoded domain name, returning the index of the first
 /// byte after the name (i.e. the start of QTYPE). Returns `None` if the name
 /// is malformed or runs past `data.len()`.
+#[cfg(any(feature = "embedded", test))]
 fn find_question_end(data: &[u8], mut pos: usize) -> Option<usize> {
     loop {
         if pos >= data.len() {
@@ -45,6 +47,7 @@ fn find_question_end(data: &[u8], mut pos: usize) -> Option<usize> {
 ///
 /// Returns the response length, or `None` if the request is too short /
 /// malformed.
+#[cfg(any(feature = "embedded", test))]
 fn build_dns_response(request: &[u8], response: &mut [u8]) -> Option<usize> {
     // Minimum DNS header is 12 bytes
     if request.len() < 12 {

@@ -167,7 +167,7 @@ fn parse_single_event(json: &str) -> Option<CalendarEvent> {
     let end_time = extract_event_time(json, "end");
 
     let location: Option<String<64>> =
-        extract_json_string(json, "location").map(|loc| json_unescape(loc));
+        extract_json_string(json, "location").map(json_unescape);
 
     Some(CalendarEvent {
         title,

@@ -118,7 +118,7 @@ where
     /// Data format: MSB first, 1 = black pixel, 0 = skip (transparent).
     /// Rows are packed to full bytes (ceil(width/8) bytes per row).
     pub fn draw_bitmap(&mut self, x: i32, y: i32, width: u32, height: u32, data: &[u8]) {
-        let bytes_per_row = (width + 7) / 8;
+        let bytes_per_row = width.div_ceil(8);
         for row in 0..height {
             for col in 0..width {
                 let byte_idx = (row * bytes_per_row + col / 8) as usize;

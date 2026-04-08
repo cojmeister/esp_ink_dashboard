@@ -193,6 +193,13 @@ impl HttpClient {
 pub struct HttpClient;
 
 #[cfg(not(feature = "embedded"))]
+impl Default for HttpClient {
+    fn default() -> Self {
+        Self
+    }
+}
+
+#[cfg(not(feature = "embedded"))]
 impl HttpClient {
     pub fn new() -> Self {
         Self

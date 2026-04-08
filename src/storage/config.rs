@@ -5,33 +5,23 @@
 use heapless::String;
 
 /// Weather display mode
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "embedded", derive(defmt::Format))]
 pub enum WeatherDisplayMode {
     /// Icon + condition + temperature
+    #[default]
     Sparse,
     /// Detailed: temp (H/L), condition, rain %, sunrise/sunset
     Dense,
 }
 
-impl Default for WeatherDisplayMode {
-    fn default() -> Self {
-        WeatherDisplayMode::Sparse
-    }
-}
-
 /// Temperature unit for weather display
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "embedded", derive(defmt::Format))]
 pub enum TempUnit {
+    #[default]
     Celsius,
     Fahrenheit,
-}
-
-impl Default for TempUnit {
-    fn default() -> Self {
-        TempUnit::Celsius
-    }
 }
 
 /// WiFi configuration

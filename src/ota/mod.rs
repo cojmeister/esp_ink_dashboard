@@ -10,6 +10,7 @@ pub const APP1_OFFSET: u32 = 0x200000;
 pub const MAX_APP_SIZE: u32 = 1984 * 1024;
 pub const SECTOR_SIZE: u32 = 4096;
 
+#[cfg(any(feature = "embedded", test))]
 const OTADATA_ENTRY_SIZE: usize = 32;
 
 #[derive(Debug)]
@@ -28,6 +29,7 @@ pub struct OtaSelectEntry {
 }
 
 impl OtaSelectEntry {
+    #[cfg(any(feature = "embedded", test))]
     fn from_bytes(data: &[u8; OTADATA_ENTRY_SIZE]) -> Self {
         let ota_seq = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
         let ota_state = u32::from_le_bytes([data[24], data[25], data[26], data[27]]);

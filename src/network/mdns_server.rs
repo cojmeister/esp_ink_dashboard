@@ -12,6 +12,7 @@ use embassy_net::{udp::UdpSocket, Stack};
 
 /// The hostname we respond to (without ".local" suffix in label form).
 /// Wire format: \x0dink-dashboard\x05local\x00
+#[cfg(any(feature = "embedded", test))]
 const HOSTNAME_LABELS: &[u8] = b"\x0dink-dashboard\x05local\x00";
 
 /// Check if the DNS question starting at `start` matches our hostname
@@ -19,6 +20,7 @@ const HOSTNAME_LABELS: &[u8] = b"\x0dink-dashboard\x05local\x00";
 ///
 /// Returns `Some(end)` where `end` is the index past QTYPE+QCLASS if it
 /// matches, or `None` otherwise.
+#[cfg(any(feature = "embedded", test))]
 fn matches_our_hostname(data: &[u8], start: usize) -> Option<usize> {
     let name_len = HOSTNAME_LABELS.len(); // 22 bytes
     let needed = start + name_len + 4; // +4 for QTYPE + QCLASS
@@ -31,7 +33,7 @@ fn matches_our_hostname(data: &[u8], start: usize) -> Option<usize> {
         let a = data[start + i];
         let b = HOSTNAME_LABELS[i];
         // Length bytes and null terminator must match exactly
-        if b < b'a' || b > b'z' {
+        if !(b'a'..=b'z').contains(&b) {
             if a != b {
                 return None;
             }
@@ -58,6 +60,7 @@ fn matches_our_hostname(data: &[u8], start: usize) -> Option<usize> {
 ///
 /// Only responds to standard queries (QR=0) that match our hostname.
 /// Returns `Some(len)` with the response length, or `None` to skip.
+#[cfg(any(feature = "embedded", test))]
 fn build_mdns_response(request: &[u8], response: &mut [u8], ip: [u8; 4]) -> Option<usize> {
     // Minimum DNS header
     if request.len() < 12 {
