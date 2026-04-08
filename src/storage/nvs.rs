@@ -21,12 +21,19 @@ use embedded_storage::nor_flash::{NorFlash, ReadNorFlash};
 extern crate alloc;
 
 // Flash layout constants
+#[cfg(feature = "embedded")]
 const FLASH_SECTOR_SIZE: usize = 4096; // 4KB sector
+#[cfg(feature = "embedded")]
 const STORAGE_SIZE: usize = FLASH_SECTOR_SIZE * 4; // 16KB — full NVS partition
+#[cfg(feature = "embedded")]
 const STORAGE_OFFSET: u32 = 0x9000; // NVS partition offset from partitions.csv
+#[cfg(feature = "embedded")]
 const MAGIC: u32 = 0x4E565332; // "NVS2" magic number
+#[cfg(feature = "embedded")]
 const MAX_ENTRIES: usize = 50;
+#[cfg(feature = "embedded")]
 const MAX_KEY_LEN: usize = 16; // Aligned to 4 bytes (was 15)
+#[cfg(feature = "embedded")]
 const MAX_VALUE_LEN: usize = 512; // Already aligned to 4 bytes
 
 /// Storage errors

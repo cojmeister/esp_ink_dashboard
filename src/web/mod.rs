@@ -5,10 +5,7 @@
 // Supports two modes: Setup (AP provisioning) and Config (full configuration).
 
 use crate::network::ScannedNetwork;
-use crate::storage::{
-    ConfigManager, GoogleConfig, LayoutConfig, ScheduleConfig, TempUnit,
-    WeatherConfig, WeatherDisplayMode, WiFiConfig,
-};
+use crate::storage::ConfigManager;
 
 /// Static HTML content for the configuration page
 pub const INDEX_HTML: &str = include_str!("static/index.html");
@@ -29,6 +26,10 @@ pub enum ServerMode {
 #[cfg(feature = "embedded")]
 pub mod server {
     use super::*;
+    use crate::storage::{
+        GoogleConfig, LayoutConfig, ScheduleConfig, TempUnit, WeatherConfig, WeatherDisplayMode,
+        WiFiConfig,
+    };
     use defmt::{error, info, warn};
     use embassy_net::{tcp::TcpSocket, Stack};
     use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -1071,21 +1072,6 @@ pub mod server {
         for line in request.lines() {
             if line.len() > 16 && line[..16].eq_ignore_ascii_case("content-length: ") {
                 return line[16..].trim().parse().ok();
-            }
-        }
-        None
-    }
-
-    // Parse arbitrary header value by name (case-insensitive)
-    #[allow(dead_code)]
-    fn parse_header_value<'a>(request: &'a str, header_name: &str) -> Option<&'a str> {
-        let prefix_len = header_name.len() + 2; // "name: "
-        for line in request.lines() {
-            if line.len() > prefix_len
-                && line[..header_name.len()].eq_ignore_ascii_case(header_name)
-                && line.as_bytes()[header_name.len()] == b':'
-            {
-                return Some(line[header_name.len() + 1..].trim());
             }
         }
         None

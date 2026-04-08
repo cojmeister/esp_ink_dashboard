@@ -7,6 +7,7 @@
 use embassy_net::{udp, Stack};
 
 /// Seconds between NTP epoch (1900-01-01) and Unix epoch (1970-01-01)
+#[cfg(feature = "embedded")]
 const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
 
 /// Default Jerusalem offset (UTC+2) used before weather data provides the real offset

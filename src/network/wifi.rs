@@ -13,7 +13,9 @@ use esp_wifi::wifi::{
     WifiError,
 };
 
+#[cfg(feature = "embedded")]
 const MAX_RETRY_ATTEMPTS: u8 = 5;
+#[cfg(feature = "embedded")]
 const INITIAL_RETRY_DELAY_MS: u64 = 1000;
 pub const AP_SSID: &[u8] = b"Ink-Dashboard";
 

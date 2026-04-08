@@ -10,22 +10,33 @@ use defmt::{debug, error, info, warn};
 use embassy_net::{udp::UdpSocket, Stack};
 
 // DHCP message types
+#[cfg(feature = "embedded")]
 const DHCP_DISCOVER: u8 = 1;
+#[cfg(feature = "embedded")]
 const DHCP_OFFER: u8 = 2;
+#[cfg(feature = "embedded")]
 const DHCP_REQUEST: u8 = 3;
+#[cfg(feature = "embedded")]
 const DHCP_ACK: u8 = 5;
 
 // DHCP opcodes
+#[cfg(feature = "embedded")]
 const BOOTREQUEST: u8 = 1;
+#[cfg(feature = "embedded")]
 const BOOTREPLY: u8 = 2;
 
 // DHCP magic cookie
+#[cfg(feature = "embedded")]
 const MAGIC_COOKIE: [u8; 4] = [99, 130, 83, 99];
 
 // Our AP network settings
+#[cfg(feature = "embedded")]
 const SERVER_IP: [u8; 4] = [192, 168, 4, 1];
+#[cfg(feature = "embedded")]
 const CLIENT_IP: [u8; 4] = [192, 168, 4, 100];
+#[cfg(feature = "embedded")]
 const SUBNET_MASK: [u8; 4] = [255, 255, 255, 0];
+#[cfg(feature = "embedded")]
 const LEASE_TIME: u32 = 3600; // 1 hour
 
 #[cfg(feature = "embedded")]
